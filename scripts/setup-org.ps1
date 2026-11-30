@@ -70,6 +70,8 @@ $RulesetName = "factory default branch"
 $Secrets = "FACTORY_APP_PRIVATE_KEY", "REVIEWER_APP_PRIVATE_KEY", "COPILOT_ASSIGN_TOKEN", "COPILOT_REVIEW_TOKEN"
 $Variables = "FACTORY_APP_CLIENT_ID", "REVIEWER_APP_CLIENT_ID", "REVIEWER_APP_SLUG"
 $GitHubActionsAppId = 15368   # the GitHub Actions integration, which reports the required checks
+# Files that stay in the reference repository: copies would go stale, or test a script the copy lacks.
+$ReferenceOnlyFiles = "docs/factory/SETUP.md", "scripts/setup-org.ps1", "scripts/tests/setup-org.tests.ps1"
 
 # --- Helpers ---------------------------------------------------------------
 # Temporary files carry -WhatIf:$false, so a -WhatIf run can still read from the API.
@@ -291,16 +293,20 @@ function Edit-OwnerNames([string]$Dir) {
     $text = Get-Content -Raw $readme
     Set-Content -Path $readme -Value ($text -replace "https://github\.com/users/$([regex]::Escape($SourceOwner))/projects/\d+", $projectUrl) -NoNewline -Encoding utf8NoBOM
 
-    # Anything else that still names the old owner, outside the synced skills and the setup guide, is for a person to look at.
+    # Anything else that still names the old owner, outside the synced skills and the reference-only files, is for a person to look at.
+    $root = (Resolve-Path $Dir).Path
     $left = Get-ChildItem -Path $Dir -Recurse -File |
-        Where-Object { $_.FullName -notmatch '[\\/]\.git[\\/]|[\\/]\.github[\\/]skills[\\/]' -and $_.Name -notin "SETUP.md", "setup-org.ps1" } |
+        Where-Object {
+            $relative = [IO.Path]::GetRelativePath($root, $_.FullName) -replace '\\', '/'
+            $relative -notmatch '^\.git/|^\.github/skills/' -and $relative -notin $ReferenceOnlyFiles
+        } |
         Select-String -SimpleMatch $SourceOwner
     if ($left) { Write-Warning "Still names ${SourceOwner}; check these by hand:`n$($left -join "`n")" }
 }
 
 function Remove-ReferenceOnlyFiles([string]$Dir) {
-    # The setup guide and this script stay in the reference repository: a copy goes stale as soon as the reference changes.
-    foreach ($file in "docs/factory/SETUP.md", "scripts/setup-org.ps1") {
+    # The setup guide, this script and its tests stay in the reference repository: a copy goes stale as soon as the reference changes.
+    foreach ($file in $ReferenceOnlyFiles) {
         $path = Join-Path $Dir $file
         if (Test-Path $path) { Remove-Item -Force $path }
     }
