@@ -80,8 +80,13 @@ New-Item -ItemType Directory -Path $copy | Out-Null
 try {
     Get-ChildItem -Force $root | Where-Object Name -NE ".git" | Copy-Item -Recurse -Destination $copy
 
-    $warnings = Edit-OwnerNames $copy 3>&1 | Where-Object { $_ -is [System.Management.Automation.WarningRecord] }
-    if ($warnings) { throw "FAIL the template still names the old owner outside the expected files: $warnings" }
+    # The factory sync names the reference on purpose; anything else naming the old owner warns.
+    if (-not (Get-Content -Raw (Join-Path $copy ".github/workflows/factory-sync.yml")).Contains("repository: viktoria-loe/Agentic-SDLC")) { throw "FAIL the factory sync no longer copies from the reference" }
+    Add-Content -Path (Join-Path $copy "docs/plans/README.md") -Value "See viktoria-loe/somewhere-else."
+    $warnings = @(Edit-OwnerNames $copy 3>&1 | Where-Object { $_ -is [System.Management.Automation.WarningRecord] })
+    $stray = @("$warnings".Split("`n") | Where-Object { $_ -match 'viktoria-loe' -and $_ -notmatch '^Still names' })
+    if ($stray.Count -ne 1 -or $stray[0] -notmatch "somewhere-else") { throw "FAIL the template still names the old owner outside the expected files: $warnings" }
+    Write-Host "PASS the factory sync keeps naming the reference; any other mention of the old owner warns"
     $expect = @{
         ".github/CODEOWNERS"                = "@phoenix/factory-owners"
         ".github/merge-policy.yml"          = "phoenix/agentic-skills"
@@ -98,11 +103,11 @@ try {
     Write-Host "PASS owner names rewritten in 5 files"
 
     Remove-ReferenceOnlyFiles $copy
-    foreach ($file in "docs/factory/SETUP.md", "scripts/setup-org.ps1", "scripts/tests/setup-org.tests.ps1") { if (Test-Path (Join-Path $copy $file)) { throw "FAIL $file still in the template" } }
+    foreach ($file in "docs/factory/SETUP.md", "scripts/setup-org.ps1", "scripts/tests/setup-org.tests.ps1", ".github/scripts/factory-sync.mjs", "scripts/tests/factory-sync.test.mjs") { if (Test-Path (Join-Path $copy $file)) { throw "FAIL $file still in the template" } }
     if (-not (Test-Path (Join-Path $copy "scripts/tests/review-publish.test.mjs"))) { throw "FAIL the reviewer's test was left out of the template" }
     $readme = Get-Content -Raw (Join-Path $copy "docs/factory/README.md")
     if (-not $readme.Contains("(https://github.com/viktoria-loe/Agentic-SDLC/blob/master/docs/factory/SETUP.md)") -or $readme.Contains("](SETUP.md)")) { throw "FAIL README link" }
-    Write-Host "PASS template drops SETUP.md, setup-org.ps1 and its tests, keeps the reviewer's test, README links the reference guide"
+    Write-Host "PASS template drops SETUP.md, setup-org.ps1, the factory sync script and their tests, keeps the reviewer's test, README links the reference guide"
 }
 finally { Remove-Item -Recurse -Force $copy }
 

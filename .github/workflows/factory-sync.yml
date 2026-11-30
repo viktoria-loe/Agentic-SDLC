@@ -1,0 +1,105 @@
+# Keeps this repository's factory files current with the reference repository,
+# viktoria-loe/Agentic-SDLC: every six hours it runs the reference's
+# .github/scripts/factory-sync.mjs at master, which merges the reference's changes
+# with this repository's own (owner names, the setup guide link, its own files and
+# edits), and opens or updates one pull request on factory/factory-sync. Factory
+# files always need a person, so the merge gate never merges it.
+#
+# FACTORY_SYNC_TOKEN is a user token with contents, pull requests and workflows
+# write on this repository: a pull request that changes a workflow can only be
+# pushed with the workflows permission, and one opened with the workflow's own
+# token would start none of this repository's checks. Only the last step sees it.
+# The job does nothing in the reference repository itself.
+name: Factory sync
+
+on:
+  schedule:
+    - cron: "41 */6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: factory-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository != 'viktoria-loe/Agentic-SDLC'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      SOURCE: viktoria-loe/Agentic-SDLC
+      BRANCH: factory/factory-sync
+      BASE: ${{ github.event.repository.default_branch }}
+    steps:
+      - name: Check the token is set
+        env:
+          TOKEN: ${{ secrets.FACTORY_SYNC_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::error::Set the FACTORY_SYNC_TOKEN secret (see docs/factory/SETUP.md in $SOURCE)."
+            exit 1
+          fi
+
+      - name: Check out the repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Check out the reference at master
+        uses: actions/checkout@v7
+        with:
+          repository: viktoria-loe/Agentic-SDLC
+          ref: master
+          path: .factory-reference
+          fetch-depth: 0 # the sync reads the release this repository last synced to
+          persist-credentials: false
+
+      - name: Bring the factory files up to the reference
+        run: |
+          node .factory-reference/.github/scripts/factory-sync.mjs --source "$SOURCE" \
+            --reference .factory-reference --target . --body "$RUNNER_TEMP/body.md"
+          rm -rf .factory-reference
+
+      - name: Open or update the pull request
+        env:
+          GH_TOKEN: ${{ secrets.FACTORY_SYNC_TOKEN }}
+        run: |
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "Nothing to sync."
+            exit 0
+          fi
+          release=$(cat .github/FACTORY_RELEASE)
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          authgit() { git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" "$@"; }
+
+          # A sync pull request at this release, open or closed by a person, stays as
+          # it is: an open one keeps its review, and a closed one skips the release.
+          if authgit fetch --quiet origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" 2>/dev/null &&
+             [ "$(git show "origin/$BRANCH:.github/FACTORY_RELEASE" 2>/dev/null)" = "$release" ]; then
+            state=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state all --json state --jq '.[0].state // empty')
+            if [ "$state" = OPEN ] || [ "$state" = CLOSED ]; then
+              echo "The sync pull request for ${release:0:7} is ${state,,}; leaving it."
+              exit 0
+            fi
+          fi
+
+          title="Sync factory files to $SOURCE@${release:0:7}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch --quiet -c "$BRANCH"
+          git add -A
+          git commit --quiet -m "$title"
+          authgit push --quiet --force origin "$BRANCH"
+
+          pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$pr" ]; then
+            gh pr edit "$pr" --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+            echo "Updated #$pr to ${release:0:7}"
+          else
+            gh pr create --repo "$GITHUB_REPOSITORY" --base "$BASE" --head "$BRANCH" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          fi

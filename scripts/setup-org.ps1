@@ -71,7 +71,7 @@ $Secrets = "FACTORY_APP_PRIVATE_KEY", "REVIEWER_APP_PRIVATE_KEY", "COPILOT_ASSIG
 $Variables = "FACTORY_APP_CLIENT_ID", "REVIEWER_APP_CLIENT_ID", "REVIEWER_APP_SLUG"
 $GitHubActionsAppId = 15368   # the GitHub Actions integration, which reports the required checks
 # Files that stay in the reference repository: copies would go stale, or test a script the copy lacks.
-$ReferenceOnlyFiles = "docs/factory/SETUP.md", "scripts/setup-org.ps1", "scripts/tests/setup-org.tests.ps1"
+$ReferenceOnlyFiles = "docs/factory/SETUP.md", "scripts/setup-org.ps1", "scripts/tests/setup-org.tests.ps1", ".github/scripts/factory-sync.mjs", "scripts/tests/factory-sync.test.mjs"
 
 # --- Helpers ---------------------------------------------------------------
 # Temporary files carry -WhatIf:$false, so a -WhatIf run can still read from the API.
@@ -294,18 +294,21 @@ function Edit-OwnerNames([string]$Dir) {
     Set-Content -Path $readme -Value ($text -replace "https://github\.com/users/$([regex]::Escape($SourceOwner))/projects/\d+", $projectUrl) -NoNewline -Encoding utf8NoBOM
 
     # Anything else that still names the old owner, outside the synced skills and the reference-only files, is for a person to look at.
+    # Lines naming the reference repository itself stay: the factory sync copies from it.
     $root = (Resolve-Path $Dir).Path
     $left = Get-ChildItem -Path $Dir -Recurse -File |
         Where-Object {
             $relative = [IO.Path]::GetRelativePath($root, $_.FullName) -replace '\\', '/'
             $relative -notmatch '^\.git/|^\.github/skills/' -and $relative -notin $ReferenceOnlyFiles
         } |
-        Select-String -SimpleMatch $SourceOwner
+        Select-String -SimpleMatch $SourceOwner |
+        Where-Object { -not $_.Line.Contains($SourceFactory) }
     if ($left) { Write-Warning "Still names ${SourceOwner}; check these by hand:`n$($left -join "`n")" }
 }
 
 function Remove-ReferenceOnlyFiles([string]$Dir) {
-    # The setup guide, this script and its tests stay in the reference repository: a copy goes stale as soon as the reference changes.
+    # The setup guide, this script, the factory sync script and their tests stay in the reference repository: a copy goes
+    # stale as soon as the reference changes, and every factory repository's sync runs the reference's own copy.
     foreach ($file in $ReferenceOnlyFiles) {
         $path = Join-Path $Dir $file
         if (Test-Path $path) { Remove-Item -Force $path }
@@ -323,8 +326,11 @@ function New-TemplateRepo {
 
     $work = New-WorkFolder $TemplateRepo
     Invoke-Gh @("repo", "clone", $SourceFactory, $work, "--", "--branch", "master", "--depth", "1") | Out-Null
+    # The factory sync merges from the release recorded here, so the repositories made from the template keep their own changes.
+    $release = (& git -C $work rev-parse HEAD).Trim()
     # Only the files: the reference repository's history stays behind.
     Remove-Item -Recurse -Force (Join-Path $work ".git")
+    Set-Content -Path (Join-Path $work ".github/FACTORY_RELEASE") -Value $release -Encoding utf8NoBOM
     Edit-OwnerNames $work
     Remove-ReferenceOnlyFiles $work
 
