@@ -26,7 +26,7 @@ The two reference repositories hold every file to copy: [viktoria-loe/Agentic-SD
 **Agent, then:**
 
 1. Copy the skills repository's files and push them to `main`; run Promote to stable once, which creates `stable`.
-2. Copy the factory repository's files (`AGENTS.md`, `CLAUDE.md`, `README.md`, `docs/`, `scripts/`, everything under `.github/`) and push them to `master` before the ruleset exists. Replace the old owner in `.github/CODEOWNERS`, `.github/merge-policy.yml` (`hold_notify`, `skills_repository`) and `.github/workflows/skills-sync.yml`.
+2. Copy the factory repository's files (`AGENTS.md`, `CLAUDE.md`, `README.md`, `docs/`, `scripts/`, everything under `.github/`) and push them to `master` before the ruleset exists. Replace the old owner in `.github/CODEOWNERS`, `.github/merge-policy.yml` (`hold_notify`, `skills_repository`), `.github/workflows/skills-sync.yml`, `scripts/setup-labels.ps1` (its default repository) and the Project link in `README.md`.
 3. Run `scripts/setup-labels.ps1`, and set the variables `FACTORY_APP_CLIENT_ID`, `REVIEWER_APP_CLIENT_ID` and `REVIEWER_APP_SLUG`.
 4. Repository settings: the Actions token read-only by default; Dependabot alerts and security updates, secret scanning and push protection, and CodeQL default setup on.
 5. The `master` ruleset: pull request required with a code owner's review, approval of the most recent push, stale approvals dismissed, conversation resolution, required checks `dependency-review` and `pr-shape`, and a CodeQL rule (high or higher, or an error, blocks); admins may bypass for pull requests.
@@ -48,7 +48,7 @@ Later, once there is a stack, add `copilot-setup-steps.yml`.
 6. A team for `CODEOWNERS` and `hold_notify`, for example `factory-owners`.
 7. The organisation's Project, set up in the web page as in version A.
 
-**Agent (signed in as an owner), then:**
+**Agent (signed in as an owner), then:** run [`scripts/setup-org.ps1`](../../scripts/setup-org.ps1), first with `-WhatIf`. It checks the team, secrets and variables from the person's steps, then does steps 1 to 4 below, skipping any already done; `-Repo <name>` adds one factory repository, and `-NoSecurityAddOns` leaves out the paid checks. It is a draft that has not been run against a real organisation, so read what it reports. By hand, it is:
 
 1. A custom property `factory` (true or false) on the organisation, and an organisation ruleset on each default branch where `factory` is true, with the rules from version A.
 2. The skills repository, private, with its Actions access set to repositories in the organisation; push `main` and promote to `stable`.
