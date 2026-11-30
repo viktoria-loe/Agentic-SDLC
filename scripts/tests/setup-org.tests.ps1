@@ -32,7 +32,7 @@ $gh = (Get-Command gh -ErrorAction SilentlyContinue)?.Source ?? "C:\Program File
 $Org = "phoenix"; $Team = "factory-owners"; $SkillsRepo = "agentic-skills"; $TemplateRepo = "factory-template"
 $SourceFactory = "viktoria-loe/Agentic-SDLC"; $SourceSkills = "viktoria-loe/agentic-skills"; $SourceOwner = "viktoria-loe"
 $PropertyName = "factory"; $RulesetName = "factory default branch"; $GitHubActionsAppId = 15368
-$Secrets = "FACTORY_APP_PRIVATE_KEY", "REVIEWER_APP_PRIVATE_KEY", "COPILOT_ASSIGN_TOKEN", "COPILOT_REVIEW_TOKEN"
+$Secrets = "FACTORY_APP_PRIVATE_KEY", "REVIEWER_APP_PRIVATE_KEY", "COPILOT_ASSIGN_TOKEN", "COPILOT_REVIEW_TOKEN", "FACTORY_SYNC_TOKEN"
 $Variables = "FACTORY_APP_CLIENT_ID", "REVIEWER_APP_CLIENT_ID", "REVIEWER_APP_SLUG"
 $ProjectNumber = 3
 # Taken from the script itself, so the test checks the list the script really uses.

@@ -67,7 +67,7 @@ $gh = (Get-Command gh -ErrorAction SilentlyContinue)?.Source ?? "C:\Program File
 $SourceOwner = $SourceFactory.Split("/")[0]
 $PropertyName = "factory"
 $RulesetName = "factory default branch"
-$Secrets = "FACTORY_APP_PRIVATE_KEY", "REVIEWER_APP_PRIVATE_KEY", "COPILOT_ASSIGN_TOKEN", "COPILOT_REVIEW_TOKEN"
+$Secrets = "FACTORY_APP_PRIVATE_KEY", "REVIEWER_APP_PRIVATE_KEY", "COPILOT_ASSIGN_TOKEN", "COPILOT_REVIEW_TOKEN", "FACTORY_SYNC_TOKEN"
 $Variables = "FACTORY_APP_CLIENT_ID", "REVIEWER_APP_CLIENT_ID", "REVIEWER_APP_SLUG"
 $GitHubActionsAppId = 15368   # the GitHub Actions integration, which reports the required checks
 # Files that stay in the reference repository: copies would go stale, or test a script the copy lacks.
