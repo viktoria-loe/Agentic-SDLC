@@ -20,8 +20,10 @@ Then it does each step below, skipping any that is already done:
   2. An organisation ruleset on the default branch of every repository where
      `factory` is true: the same rules as the reference repository's ruleset.
   3. The skills repository, private, copied from the reference skills
-     repository's main branch, shared with the organisation's workflows, and
-     promoted to stable.
+     repository's main branch, shared with the organisation's workflows, its
+     workflows registered, and promoted to stable. Then its rulesets: main by
+     pull request with the skill check; stable kept from deletion, or, with
+     -PromoteAppId, locked so only the promote App can move it.
   4. The factory-template repository, copied from the reference factory with
      the organisation's team and skills repository written in, marked as a
      template.
@@ -56,7 +58,10 @@ param(
     [string]$SourceSkills = "viktoria-loe/agentic-skills",
     # Private repositories without GitHub Code Security and Secret Protection: leave out
     # dependency review, CodeQL and secret scanning, which those add-ons pay for.
-    [switch]$NoSecurityAddOns
+    [switch]$NoSecurityAddOns,
+    # The App ID of the organisation's promote App, the only thing allowed to move the skills
+    # repository's stable branch. Leave it out on the first run: stable is then only kept from deletion.
+    [int]$PromoteAppId
 )
 
 $ErrorActionPreference = "Stop"
@@ -72,6 +77,8 @@ $Variables = "FACTORY_APP_CLIENT_ID", "REVIEWER_APP_CLIENT_ID", "REVIEWER_APP_SL
 $GitHubActionsAppId = 15368   # the GitHub Actions integration, which reports the required checks
 # Files that stay in the reference repository: copies would go stale, or test a script the copy lacks.
 $ReferenceOnlyFiles = "docs/factory/SETUP.md", "scripts/setup-org.ps1", "scripts/tests/setup-org.tests.ps1"
+$SkillsMainRuleset = "main: pull requests with the skill check"
+$SkillsStableRuleset = "stable: only Promote to stable moves it"
 
 # --- Helpers ---------------------------------------------------------------
 # Temporary files carry -WhatIf:$false, so a -WhatIf run can still read from the API.
@@ -258,7 +265,10 @@ function New-SkillsRepo {
     # Let the factory repositories' skills-sync call the reusable sync workflow in this private repository.
     Invoke-GhApi "repos/$full/actions/permissions/access" -Method PUT -Body @{ access_level = "organization" } | Out-Null
 
-    # Promote to stable, which creates the stable branch. A pushed workflow can take a moment to register.
+    # The workflows arrived in the first push, so GitHub has not registered Promote to stable yet.
+    Register-Workflows $full "main"
+
+    # Promote to stable, which creates the stable branch. A registered workflow can take a moment to start.
     foreach ($try in 1..12) {
         & $gh workflow run promote.yml --repo $full --ref main 2>$null
         if ($LASTEXITCODE -eq 0) { break }
@@ -266,6 +276,88 @@ function New-SkillsRepo {
         Start-Sleep -Seconds 5
     }
     Write-Host "Created $full and started Promote to stable. Check that the stable branch exists before the first skills sync."
+}
+
+function Get-SkillsRulesetBodies([int]$AppId = $PromoteAppId) {
+    # main takes changes by pull request with the skill check green. stable is what every factory repository
+    # trusts (a sync matching it merges by itself), so with a promote App only that App may move it; without
+    # one, Promote to stable pushes with the workflow's own token, which no ruleset can name, so stable is
+    # only kept from deletion.
+    $main = @{
+        name          = $SkillsMainRuleset
+        target        = "branch"
+        enforcement   = "active"
+        bypass_actors = @(@{ actor_id = 5; actor_type = "RepositoryRole"; bypass_mode = "pull_request" })
+        conditions    = @{ ref_name = @{ include = @("refs/heads/main"); exclude = @() } }
+        rules         = @(
+            @{ type = "deletion" }
+            @{ type = "non_fast_forward" }
+            @{
+                type       = "pull_request"
+                parameters = @{
+                    allowed_merge_methods             = @("merge", "squash", "rebase")
+                    dismiss_stale_reviews_on_push     = $true
+                    require_code_owner_review         = $false
+                    require_extra_approval_for_unattributed_changes = $true
+                    require_last_push_approval        = $false
+                    required_approving_review_count   = 0
+                    required_review_thread_resolution = $true
+                }
+            }
+            @{
+                type       = "required_status_checks"
+                parameters = @{
+                    do_not_enforce_on_create             = $false
+                    required_status_checks               = @(@{ context = "check"; integration_id = $GitHubActionsAppId })
+                    strict_required_status_checks_policy = $false
+                }
+            }
+        )
+    }
+    $stable = @{
+        name          = $SkillsStableRuleset
+        target        = "branch"
+        enforcement   = "active"
+        bypass_actors = @()
+        conditions    = @{ ref_name = @{ include = @("refs/heads/stable"); exclude = @() } }
+        rules         = @(@{ type = "deletion" })
+    }
+    if ($AppId) {
+        # Promote force-pushes to roll back, so the App passes every rule here.
+        $stable.bypass_actors = @(@{ actor_id = $AppId; actor_type = "Integration"; bypass_mode = "always" })
+        $stable.rules = @(
+            @{ type = "update"; parameters = @{ update_allows_fetch_and_merge = $false } }
+            @{ type = "deletion" }
+            @{ type = "non_fast_forward" }
+        )
+    }
+    return @($main, $stable)
+}
+
+function Set-SkillsProtection {
+    $full = "$Org/$SkillsRepo"
+    if (-not (Invoke-GhApi "repos/$full" -AllowNotFound)) { Write-Host "Protecting the skills repository needs $full to exist."; return }
+
+    # Lock stable to the promote App only once Promote can push as it; otherwise Promote would be locked out.
+    $appId = $PromoteAppId
+    if ($appId) {
+        $missing = @()
+        if ("PROMOTE_APP_CLIENT_ID" -notin @((Invoke-GhApi "repos/$full/actions/variables?per_page=30").variables.name)) { $missing += "the variable PROMOTE_APP_CLIENT_ID" }
+        if ("PROMOTE_APP_PRIVATE_KEY" -notin @((Invoke-GhApi "repos/$full/actions/secrets?per_page=30").secrets.name)) { $missing += "the secret PROMOTE_APP_PRIVATE_KEY" }
+        if ($missing) {
+            Write-Warning "Not locking stable to App $appId yet: $full lacks $($missing -join ' and '). Set them, install the App on $full, and run this again."
+            $appId = 0
+        }
+    }
+
+    $existing = @(Invoke-GhApi "repos/$full/rulesets?per_page=100")
+    foreach ($body in Get-SkillsRulesetBodies $appId) {
+        $found = $existing | Where-Object name -EQ $body.name | Select-Object -First 1
+        if (-not $Cmdlet.ShouldProcess("$full ruleset '$($body.name)'", $(if ($found) { "update it" } else { "create it" }))) { continue }
+        if ($found) { Invoke-GhApi "repos/$full/rulesets/$($found.id)" -Method PUT -Body $body | Out-Null }
+        else { Invoke-GhApi "repos/$full/rulesets" -Method POST -Body $body | Out-Null }
+        Write-Host "Set the ruleset '$($body.name)' on $full."
+    }
 }
 
 # --- 4. The template repository --------------------------------------------
@@ -339,37 +431,38 @@ function New-TemplateRepo {
 
 # --- 5. A new factory repository -------------------------------------------
 
-function Get-UnregisteredWorkflows([string]$FullName) {
-    # The workflow files on master that GitHub Actions does not list as workflows.
-    $files = @(Invoke-GhApi "repos/$FullName/contents/.github/workflows?ref=master" |
+function Get-UnregisteredWorkflows([string]$FullName, [string]$Branch = "master") {
+    # The workflow files on the default branch that GitHub Actions does not list as workflows.
+    $files = @(Invoke-GhApi "repos/$FullName/contents/.github/workflows?ref=$Branch" |
             Where-Object { $_.type -eq "file" -and $_.name -match '\.ya?ml$' } | ForEach-Object path)
     $registered = @((Invoke-GhApi "repos/$FullName/actions/workflows?per_page=100").workflows.path)
     return @($files | Where-Object { $_ -notin $registered })
 }
 
-function Register-Workflows([string]$FullName) {
-    # GitHub does not register the workflows in a repository's first commit, and a repository made from a
-    # template gets them in its first commit. A commit on master that changes them registers them (found
-    # 30 November on ai-bids-agentic-sdlc). It has to come before the ruleset applies, which blocks pushes.
-    $missing = Get-UnregisteredWorkflows $FullName
+function Register-Workflows([string]$FullName, [string]$Branch = "master") {
+    # GitHub does not register the workflows in a repository's first commit, and both a repository made from
+    # a template and the skills repository get them in their first commit. A commit on the default branch that
+    # changes them registers them (found 30 November on ai-bids-agentic-sdlc). It has to come before a ruleset
+    # applies, which blocks pushes.
+    $missing = Get-UnregisteredWorkflows $FullName $Branch
     if (-not $missing) { Write-Host "All workflows in $FullName are registered."; return }
 
     $factory = @(Invoke-GhApi "repos/$FullName/properties/values") | Where-Object property_name -EQ $PropertyName
     if ($factory.value -eq "true") {
-        Write-Warning "$FullName has workflows GitHub has not registered: $($missing -join ', '). The ruleset blocks a push to master, so open a pull request that adds a trailing blank line to each, and check gh workflow list once it merges."
+        Write-Warning "$FullName has workflows GitHub has not registered: $($missing -join ', '). The ruleset blocks a push to $Branch, so open a pull request that adds a trailing blank line to each, and check gh workflow list once it merges."
         return
     }
-    if (-not $Cmdlet.ShouldProcess($FullName, "push a commit to master that adds a trailing blank line to $($missing.Count) unregistered workflows")) { return }
+    if (-not $Cmdlet.ShouldProcess($FullName, "push a commit to $Branch that adds a trailing blank line to $($missing.Count) unregistered workflows")) { return }
 
     $work = New-WorkFolder "$($FullName.Split('/')[1])-workflows"
-    Invoke-Gh @("repo", "clone", $FullName, $work, "--", "--branch", "master", "--depth", "1") | Out-Null
+    Invoke-Gh @("repo", "clone", $FullName, $work, "--", "--branch", $Branch, "--depth", "1") | Out-Null
     foreach ($path in $missing) { [IO.File]::AppendAllText((Join-Path $work $path), "`n") }
     Invoke-Git (@("-C", $work, "add", "--") + $missing)
-    Invoke-Git @("-C", $work, "commit", "-q", "-m", "Register the factory workflows`n`nGitHub does not register workflows that arrive in a repository's first commit; changing them on master does.")
-    Invoke-Git @("-C", $work, "push", "https://github.com/$FullName.git", "master:master")
+    Invoke-Git @("-C", $work, "commit", "-q", "-m", "Register the workflows`n`nGitHub does not register workflows that arrive in a repository's first commit; changing them on the default branch does.")
+    Invoke-Git @("-C", $work, "push", "https://github.com/$FullName.git", "${Branch}:$Branch")
 
     foreach ($try in 1..24) {
-        $missing = Get-UnregisteredWorkflows $FullName
+        $missing = Get-UnregisteredWorkflows $FullName $Branch
         if (-not $missing) { Write-Host "Registered the workflows in $FullName."; return }
         Start-Sleep -Seconds 5
     }
@@ -446,6 +539,7 @@ Test-PersonSteps
 Set-FactoryProperty
 Set-OrgRuleset
 New-SkillsRepo
+Set-SkillsProtection
 New-TemplateRepo
 if ($Repo) { New-FactoryRepo }
 

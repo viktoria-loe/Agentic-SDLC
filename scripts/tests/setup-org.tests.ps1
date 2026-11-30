@@ -35,10 +35,12 @@ $PropertyName = "factory"; $RulesetName = "factory default branch"; $GitHubActio
 $Secrets = "FACTORY_APP_PRIVATE_KEY", "REVIEWER_APP_PRIVATE_KEY", "COPILOT_ASSIGN_TOKEN", "COPILOT_REVIEW_TOKEN"
 $Variables = "FACTORY_APP_CLIENT_ID", "REVIEWER_APP_CLIENT_ID", "REVIEWER_APP_SLUG"
 $ProjectNumber = 3
-# Taken from the script itself, so the test checks the list the script really uses.
-$assignment = $ast.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and $_.Left.VariablePath.UserPath -eq "ReferenceOnlyFiles" }
-if (-not $assignment) { throw "FAIL setup-org.ps1 no longer sets `$ReferenceOnlyFiles" }
-. ([scriptblock]::Create($assignment.Extent.Text))
+# Taken from the script itself, so the test checks the values the script really uses.
+foreach ($name in "ReferenceOnlyFiles", "SkillsMainRuleset", "SkillsStableRuleset") {
+    $assignment = $ast.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and $_.Left.VariablePath.UserPath -eq $name }
+    if (-not $assignment) { throw "FAIL setup-org.ps1 no longer sets `$$name" }
+    . ([scriptblock]::Create($assignment.Extent.Text))
+}
 
 function Sort-Deep($o) {
     # Sorts dictionary keys all the way down, so two JSON bodies compare by content, not key order.
@@ -72,6 +74,32 @@ $lean = Get-RulesetBody
 $checks = @(($lean.rules | Where-Object type -EQ required_status_checks).parameters.required_status_checks.context)
 if ("code_scanning" -in @($lean.rules.type) -or "dependency-review" -in $checks -or $checks -notcontains "pr-shape") { throw "FAIL -NoSecurityAddOns kept a paid check" }
 Write-Host "PASS -NoSecurityAddOns drops CodeQL and dependency review, keeps pr-shape"
+
+# --- 1b. The skills repository's rulesets --------------------------------------
+
+$PromoteAppId = 0
+$skills = Get-SkillsRulesetBodies
+$main = $skills | Where-Object { $_.conditions.ref_name.include -contains "refs/heads/main" }
+$stable = $skills | Where-Object { $_.conditions.ref_name.include -contains "refs/heads/stable" }
+if (-not $main -or -not $stable) { throw "FAIL expected one ruleset for main and one for stable" }
+if ($Offline) { Write-Host "SKIP skills main ruleset compared with the live one (-Offline)" }
+else {
+    $live = Invoke-GhApi "repos/viktoria-loe/agentic-skills/rulesets/28406824"
+    $a = & $normalise $live.rules; $b = & $normalise ($main | ConvertTo-Json -Depth 20 | ConvertFrom-Json -Depth 20).rules
+    if ($a -ne $b) { throw "FAIL skills main rules differ from the live ruleset`nLIVE:`n$a`nOURS:`n$b" }
+    if ((ConvertTo-SortedJson @($live.bypass_actors)) -ne (ConvertTo-SortedJson @($main.bypass_actors))) { throw "FAIL skills main bypass differs" }
+    Write-Host "PASS skills main ruleset matches the live one on viktoria-loe/agentic-skills"
+}
+if ((@($stable.rules.type) -join ",") -ne "deletion" -or @($stable.bypass_actors).Count) { throw "FAIL without a promote App, stable should only be kept from deletion: $(@($stable.rules.type) -join ',')" }
+Write-Host "PASS without a promote App, stable is only kept from deletion"
+
+$PromoteAppId = 4242
+$stable = Get-SkillsRulesetBodies | Where-Object { $_.conditions.ref_name.include -contains "refs/heads/stable" }
+if ((@($stable.rules.type | Sort-Object) -join ",") -ne "deletion,non_fast_forward,update") { throw "FAIL locked stable rules: $(@($stable.rules.type) -join ',')" }
+$bypass = @($stable.bypass_actors)
+if ($bypass.Count -ne 1 -or $bypass[0].actor_type -ne "Integration" -or $bypass[0].actor_id -ne 4242 -or $bypass[0].bypass_mode -ne "always") { throw "FAIL locked stable bypass: $(ConvertTo-Json $bypass -Compress)" }
+Write-Host "PASS with a promote App, stable is locked and only that App may move it"
+$PromoteAppId = 0
 
 # --- 2. The template's files, on a copy of this repository -------------------
 
@@ -197,3 +225,54 @@ Reset-Mocks $false @() $false
 Register-Workflows "phoenix/first-product" | Out-Null
 if ($work -or $gitCalls.Count -or -not ($asked -match "4 unregistered")) { throw "FAIL -WhatIf acted, or did not report: $asked" }
 Write-Host "PASS -WhatIf: reports 4 unregistered, changes nothing"
+
+Reset-Mocks $false @("review.yml")
+Register-Workflows "phoenix/agentic-skills" "main" | Out-Null
+$push = $gitCalls.Where({ $_ -contains "push" })[0]
+if ($push[-1] -ne "main:main") { throw "FAIL the skills repository registration pushed $($push[-1])" }
+Remove-Item -Recurse -Force $work
+Write-Host "PASS the skills repository registers its workflows on main"
+
+# --- 6. Protecting the skills repository (API mocked) -------------------------
+
+function Reset-Protection([object[]]$existing, [string[]]$variables, [string[]]$secrets, [int]$appId, [bool]$allow = $true) {
+    $script:existing = $existing; $script:repoVariables = $variables; $script:repoSecrets = $secrets
+    $script:PromoteAppId = $appId; $script:allow = $allow; $script:calls = @(); $script:asked = @()
+}
+function Invoke-GhApi { param([string]$Path, [string]$Method = "GET", $Body, [switch]$AllowNotFound)
+    $script:calls += [pscustomobject]@{ Path = $Path; Method = $Method; Body = $Body }
+    switch -Regex ($Path) {
+        '^repos/[^/]+/[^/]+$' { return [pscustomobject]@{ full_name = $Path.Substring(6) } }
+        'rulesets\?' { return @($script:existing) }
+        'actions/variables' { return [pscustomobject]@{ variables = @($script:repoVariables | ForEach-Object { [pscustomobject]@{ name = $_ } }) } }
+        'actions/secrets' { return [pscustomobject]@{ secrets = @($script:repoSecrets | ForEach-Object { [pscustomobject]@{ name = $_ } }) } }
+        'rulesets' { return [pscustomobject]@{ id = 1 } }
+        default { throw "FAIL unexpected API call $Method $Path" }
+    } }
+$writes = { @($script:calls | Where-Object Method -In "POST", "PUT") }
+
+Reset-Protection @() @() @() 0
+Set-SkillsProtection | Out-Null
+$w = & $writes
+if ($w.Count -ne 2 -or ($w.Method | Sort-Object -Unique) -ne "POST") { throw "FAIL expected two new rulesets, got $($w.Method -join ',') on $($w.Path -join ',')" }
+if ((@($w.Body.name) -join "|") -notmatch "main" -or (@($w.Body.name) -join "|") -notmatch "stable") { throw "FAIL ruleset names: $($w.Body.name)" }
+Write-Host "PASS new skills repository: creates the main and stable rulesets"
+
+Reset-Protection @([pscustomobject]@{ id = 7; name = $SkillsMainRuleset }, [pscustomobject]@{ id = 8; name = $SkillsStableRuleset }) @("PROMOTE_APP_CLIENT_ID") @("PROMOTE_APP_PRIVATE_KEY") 4242
+Set-SkillsProtection | Out-Null
+$w = & $writes
+if (($w.Method -join ",") -ne "PUT,PUT" -or ($w.Path -join ",") -notmatch "rulesets/7" -or ($w.Path -join ",") -notmatch "rulesets/8") { throw "FAIL expected both rulesets updated in place: $($w.Method -join ',') $($w.Path -join ',')" }
+$stableBody = ($w | Where-Object Path -Match "rulesets/8").Body
+if (@($stableBody.bypass_actors)[0].actor_id -ne 4242) { throw "FAIL stable not locked to the promote App" }
+Write-Host "PASS promote App set up: both rulesets updated in place, stable locked to the App"
+
+Reset-Protection @() @() @("PROMOTE_APP_PRIVATE_KEY") 4242
+$warnings = Set-SkillsProtection 3>&1 | Where-Object { $_ -is [System.Management.Automation.WarningRecord] }
+$stableBody = (& $writes | Where-Object { $_.Body.name -eq $SkillsStableRuleset }).Body
+if (-not ($warnings -match "PROMOTE_APP_CLIENT_ID") -or @($stableBody.bypass_actors).Count -or (@($stableBody.rules.type) -join ",") -ne "deletion") { throw "FAIL with the App's variable missing it should warn and only keep stable from deletion" }
+Write-Host "PASS promote App not set up in the repository: warns, and stable is only kept from deletion (promote keeps working)"
+
+Reset-Protection @() @() @() 0 $false
+Set-SkillsProtection | Out-Null
+if ((& $writes).Count -or -not ($asked -match "ruleset")) { throw "FAIL -WhatIf wrote or did not ask" }
+Write-Host "PASS -WhatIf: reports the rulesets, writes nothing"
