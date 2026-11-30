@@ -7,7 +7,8 @@
 # Every two minutes, for up to `minutes`, it looks for an open copilot/ pull
 # request whose latest Copilot event is "finished" and newer than this run's
 # start; then it starts mark-ready, which marks the draft ready and releases
-# the held checks. Waiting costs runner time: free on a public repository,
+# the held checks. If Copilot never finishes, it starts the merge gate at the
+# end, which sends the stalled draft to a person. Waiting costs runner time: free on a public repository,
 # billed minutes on a private one. mark-ready's schedule stays as a safety net.
 name: Copilot watch
 
@@ -15,8 +16,8 @@ on:
   workflow_dispatch:
     inputs:
       minutes:
-        description: How long to watch
-        default: "90"
+        description: How long to watch (longer than the merge policy's stall_hours)
+        default: "150"
 
 permissions:
   actions: write       # start mark-ready
@@ -51,4 +52,7 @@ jobs:
               fi
             done
           done
-          echo "Copilot did not finish within $MINUTES minutes; mark-ready's schedule will catch it."
+          # Copilot has gone quiet: start the merge gate, which sends a Copilot draft
+          # with no activity for stall_hours to a person.
+          gh workflow run merge-gate.yml --repo "$GITHUB_REPOSITORY" --ref master
+          echo "Copilot did not finish within $MINUTES minutes; started the merge gate to flag a stalled draft."

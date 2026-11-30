@@ -110,8 +110,31 @@ jobs:
             const toMerge = [];  // tier 0 and ready: handed to the next step
             const wakes = [];    // holds that just started: merge-gate-wake.yml starts the gate when each ends
 
+            // A pull request waiting on the same thing for longer than stall_hours goes to a
+            // person, so nothing stalls unseen: failing or stuck checks, a review that never
+            // came, or a Copilot draft that stopped moving.
+            const stallHours = policy.stall_hours ?? 2;
+            const stallMs = stallHours * 3600000;
+            const STALLED_DRAFT = '<!-- merge-gate:stalled-draft -->';
+
+            // A Copilot draft with no activity (no push, comment or label) for stall_hours:
+            // Copilot may be stuck, or may have said in the pull request that it is blocked,
+            // which it cannot show with a label. A person's own drafts are left alone.
+            async function checkStalledDraft(pr) {
+              if (!pr.head.ref.startsWith('copilot/')) return;
+              if (Date.now() - Date.parse(pr.updated_at) < stallMs) return;
+              if (pr.labels.some(l => l.name === 'needs-person')) return;
+              const who = (policy.hold_notify ?? []).map(name => `@${name}`).join(' ');
+              await github.rest.issues.addLabels({ owner, repo, issue_number: pr.number, labels: ['needs-person'] });
+              await github.rest.issues.createComment({ owner, repo, issue_number: pr.number, body:
+                `${who ? who + ': t' : 'T'}his Copilot draft has had no activity for over ${stallHours} hours. ` +
+                'Copilot may be stuck, or may have written above that it is blocked. Read its last comment or session, ' +
+                'then answer it with `@copilot`, take the pull request over, or close it. Remove `needs-person` once it moves.\n\n' + STALLED_DRAFT });
+              core.info(`#${pr.number}: Copilot draft stalled; needs-person added`);
+            }
+
             for (const pr of prs) {
-              if (pr.draft) continue;
+              if (pr.draft) { await checkStalledDraft(pr); continue; }
               const reasons = [];
               const labels = pr.labels.map(l => l.name);
 
@@ -141,7 +164,7 @@ jobs:
                 query($owner: String!, $repo: String!, $n: Int!) {
                   repository(owner: $owner, name: $repo) { pullRequest(number: $n) {
                     closingIssuesReferences(first: 10) { nodes { number labels(first: 30) { nodes { name } } } }
-                    commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }
+                    commits(last: 1) { nodes { commit { oid statusCheckRollup { state } checkSuites(first: 30) { nodes { createdAt } } } } }
                     timelineItems(itemTypes: [READY_FOR_REVIEW_EVENT], last: 1) { nodes { ... on ReadyForReviewEvent { createdAt } } }
                     reviews(last: 50) { nodes { author { login } body submittedAt commit { oid } } }
                     reviewThreads(first: 100) { nodes { isResolved } }
@@ -188,6 +211,17 @@ jobs:
                 reasons.push(`Copilot was asked to fix the review over ${timeoutHours} hours ago and has not pushed`);
               }
 
+              // Stalled: nothing has moved for stall_hours. The clock runs from GitHub's own
+              // times (the head commit's first check suite, i.e. the push; ready for review;
+              // the reviewer's last review), never the commit date, which a pusher sets.
+              const pushedAt = Math.min(...(head.checkSuites?.nodes ?? []).map(s => Date.parse(s.createdAt)));
+              const movedAt = Math.max(Date.parse(p.timelineItems.nodes[0]?.createdAt ?? pr.created_at),
+                Number.isFinite(pushedAt) ? pushedAt : 0, latest ? Date.parse(latest.submittedAt) : 0);
+              if (Date.now() - movedAt > stallMs) {
+                if (checks !== 'SUCCESS') reasons.push(`checks are ${checks}, with nothing new for over ${stallHours} hours`);
+                else if (!synced && !reviewed) reasons.push(`no review of the latest commit for over ${stallHours} hours`);
+              }
+
               const waits = [];
               if (checks !== 'SUCCESS') waits.push(`checks are ${checks}`);
               if (synced) { /* the reviewer skips skills sync pull requests */ }
@@ -230,6 +264,12 @@ jobs:
               const onlyChecksLeft = waits.every(w => w.startsWith('checks are') || w.startsWith('the hold'));
               if (policy.mode === 'auto' && tier === 0 && checks === 'PENDING' && onlyChecksLeft && !wakes.some(w => w.pr === pr.number)) {
                 wakes.push({ pr: pr.number, seconds: 300 });
+              }
+
+              // Still waiting on something other than the hold: a stalled pull request
+              // starts no workflow, so wake the gate when stall_hours runs out.
+              if (tier === 0 && waits.some(w => !w.startsWith('the hold')) && !wakes.some(w => w.pr === pr.number)) {
+                wakes.push({ pr: pr.number, seconds: Math.max(60, Math.ceil((movedAt + stallMs - Date.now()) / 1000) + 60) });
               }
 
               // 3. The decision, written between the factory-notes markers
