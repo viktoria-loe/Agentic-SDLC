@@ -1,13 +1,5 @@
 # Plans
 
-Each plan is grilled by a person and an agent before any ticket exists, then merged here by pull request. Tickets are written from the merged plan and link back to their section.
+This folder holds the product brief, and nothing else: `0001-product-brief.md`, written once the product is chosen. A person and Claude Code grill the product (the problem, who it is for, what "working" means, what is out of scope, and the constraints), and the brief is merged here by pull request. It sets direction and makes no tickets.
 
-A plan has these sections:
-
-1. **Goal:** what changes for whom, in a sentence or two.
-2. **Scope:** what is in, and what is explicitly out.
-3. **Acceptance criteria:** checkable statements for the whole plan.
-4. **Risks:** what could go wrong and the fallback.
-5. **Tickets:** a table with one row per ticket: title, acceptance criteria, files in scope, depends on, risk tier, route (agent or human). Each ticket must fit one pull request.
-
-Name files `YYYY-MM-DD-short-name.md`.
+Feature plans do not live here. A feature is grilled into its feature issue (`type:feature`) with the `grill-plan` skill, and `write-tickets` writes its tickets as sub-issues of that issue. Nothing is committed until a ticket is picked up. See [AGENTS.md](../../AGENTS.md) and the [factory guide](../factory/README.md).
