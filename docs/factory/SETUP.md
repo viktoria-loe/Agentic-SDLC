@@ -14,20 +14,20 @@ The two reference repositories hold every file to copy: [viktoria-loe/Agentic-SD
 
 1. Settings → Emails: keep the email address private, and block command-line pushes that expose it.
 2. A Copilot plan that includes the cloud agent and Copilot CLI, with the cloud agent on for the factory repository.
-3. Two GitHub Apps on the account, webhook off, each installed only on the factory repository. The **factory App** gets contents, pull requests, issues and actions read and write. The **reviewer App** gets contents, pull requests and issues read and write. Generate a private key for each.
-4. Two fine-grained tokens. The first is for the factory repository, with actions, contents, issues and pull requests read and write: it assigns Copilot, asks it for fixes and opens the skills sync pull request. The second has only the Copilot Requests permission: the reviewer signs in with it.
-5. Store the four secrets yourself with `gh secret set`: `FACTORY_APP_PRIVATE_KEY`, `REVIEWER_APP_PRIVATE_KEY`, `COPILOT_ASSIGN_TOKEN` and `COPILOT_REVIEW_TOKEN`. Give the agent the two Apps' client IDs and the reviewer App's slug; these are not secret.
-6. The Project, in the web page (the API cannot make views or built-in workflows):
+3. Two GitHub Apps on the account, webhook off, each installed only on the factory repository. The **factory App** gets contents, pull requests, issues and actions read and write. The **reviewer App** gets contents, pull requests and issues read and write. For each, make a key in the App's settings under Credentials → Key pairs → New key; a `.pem` file downloads. A new key does not turn off the old ones, so a lost key is replaced, not recovered. Reusing the Apps from another factory repository: add the repository to each App's installation instead.
+4. Two fine-grained tokens. The first is for the factory repository, with actions, contents, issues and pull requests read and write: it assigns Copilot, asks it for fixes and opens the skills sync pull request. The second has only the Copilot Requests permission: the reviewer signs in with it. Reusing the first token: add the repository to its repository access, which keeps its value. Regenerating a token turns its old value off at once, so set the new value on every repository that uses it.
+5. Store the four secrets yourself with `gh secret set`: `FACTORY_APP_PRIVATE_KEY`, `REVIEWER_APP_PRIVATE_KEY`, `COPILOT_ASSIGN_TOKEN` and `COPILOT_REVIEW_TOKEN`. In PowerShell, a key goes in with `Get-Content -Raw key.pem | gh secret set FACTORY_APP_PRIVATE_KEY --repo <owner>/<repository>`; for a token, `gh secret set` asks for the value. Give the agent the two Apps' client IDs and the reviewer App's slug; these are not secret.
+6. The Project's auto-add, in the web page: Workflows → Auto-add to project → the factory repository, filter `is:issue,pr is:open`, on. It belongs to a repository, so a copied Project does not have it. The agent makes the rest of the Project by copying an existing factory Project (agent step 3). With none to copy, set it up by hand (the API cannot make views or built-in workflows):
    - create it and link the factory repository;
    - set Status to To do, In progress and Done;
    - a Board view filtered `is:issue -label:"track:factory"`, and a Needs a person view filtered `is:open label:"status:triage","status:needs-grilling","status:blocked","needs-person"`; save each view;
-   - built-in workflows: added or reopened → To do, pull request linked → In progress, closed or merged → Done; auto-add filter `is:issue,pr is:open`.
+   - built-in workflows: added or reopened → To do, pull request linked → In progress, closed or merged → Done.
 
 **Agent, then:**
 
 1. Copy the skills repository's files and push them to `main`; run Promote to stable once, which creates `stable`.
 2. Copy the factory repository's files (`AGENTS.md`, `CLAUDE.md`, `README.md`, `docs/`, `scripts/`, everything under `.github/`) and push them to `master` before the ruleset exists. Replace the old owner in `.github/CODEOWNERS`, `.github/merge-policy.yml` (`hold_notify`, `skills_repository`), `.github/workflows/skills-sync.yml`, `scripts/setup-labels.ps1` (its default repository) and the Project link in `README.md`.
-3. Run `scripts/setup-labels.ps1`, and set the variables `FACTORY_APP_CLIENT_ID`, `REVIEWER_APP_CLIENT_ID` and `REVIEWER_APP_SLUG`.
+3. Run `scripts/setup-labels.ps1`, and set the variables `FACTORY_APP_CLIENT_ID`, `REVIEWER_APP_CLIENT_ID` and `REVIEWER_APP_SLUG`. Copy an existing factory Project and link it: `gh project copy <number> --source-owner <owner> --target-owner <owner> --title <repository>`, then `gh project link <new number> --owner <owner> --repo <owner>/<repository>` (gh needs the project scope). The copy keeps the views, their filters, the Status options and the built-in workflows (checked 30 November).
 4. Repository settings: the Actions token read-only by default; Dependabot alerts and security updates, secret scanning and push protection, and CodeQL default setup on.
 5. The `master` ruleset: pull request required with a code owner's review, approval of the most recent push, stale approvals dismissed, conversation resolution, required checks `dependency-review` and `pr-shape`, and a CodeQL rule (high or higher, or an error, blocks); admins may bypass for pull requests.
 6. Check it works: run the skills sync by hand and watch the merge gate merge it after the hold. Then file a one-line `risk:low`, `route:agent` ticket, triage it to `status:ready`, and watch it reach a merge with no one touching it.
@@ -46,7 +46,7 @@ Later, once there is a stack, add `copilot-setup-steps.yml`.
 4. The service account's two fine-grained tokens, with the organisation as resource owner, permissions as in version A.
 5. Organisation secrets and variables, set by the owner and shared with the factory repositories: the same four secrets and three variables.
 6. A team for `CODEOWNERS` and `hold_notify`, for example `factory-owners`.
-7. The organisation's Project, set up in the web page as in version A.
+7. The organisation's Project auto-add, as in version A; the agent copies the Project itself with `gh project copy`.
 
 **Agent (signed in as an owner), then:** run [`scripts/setup-org.ps1`](../../scripts/setup-org.ps1), first with `-WhatIf`. It checks the team, secrets and variables from the person's steps, then does steps 1 to 4 below, skipping any already done; `-Repo <name>` adds one factory repository, and `-NoSecurityAddOns` leaves out the paid checks. It is a draft that has not been run against a real organisation, so read what it reports. By hand, it is:
 
