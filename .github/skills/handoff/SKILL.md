@@ -1,6 +1,6 @@
 ---
 name: handoff
-description: Write the handoff of a factory pull request so a reviewer can judge it without asking: what changed, the decisions taken, what is uncertain and where to start. Use as the last step before review, after verify.
+description: Write the handoff of a factory pull request so a reviewer can judge it without asking - what changed, the decisions taken, what is uncertain and where to start. Use as the last step before review, after verify.
 ---
 
 # Handoff
