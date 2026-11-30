@@ -31,6 +31,8 @@ Then it does each step below, skipping any that is already done:
 
 With -WhatIf it reads everything and changes nothing.
 
+Its tests are in scripts/tests/setup-org.tests.ps1.
+
 .EXAMPLE
 ./scripts/setup-org.ps1 -Org phoenix -Team factory-owners -WhatIf
 
