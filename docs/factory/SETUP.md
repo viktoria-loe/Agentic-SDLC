@@ -26,11 +26,11 @@ The two reference repositories hold every file to copy: [viktoria-loe/Agentic-SD
 **Agent, then:**
 
 1. Copy the skills repository's files and push them to `main`; run Promote to stable once, which creates `stable`.
-2. Copy the factory repository's files (`AGENTS.md`, `CLAUDE.md`, `README.md`, `docs/`, `scripts/`, everything under `.github/`) and push them to `master` before the ruleset exists. Replace the old owner in `.github/CODEOWNERS`, `.github/merge-policy.yml` (`hold_notify`, `skills_repository`), `.github/workflows/skills-sync.yml`, `scripts/setup-labels.ps1` (its default repository) and the Project link in `README.md`.
+2. Copy the factory repository's files (`AGENTS.md`, `CLAUDE.md`, `README.md`, `docs/`, `scripts/`, everything under `.github/`) and push them to `master` before the ruleset exists. Replace the old owner in `.github/CODEOWNERS`, `.github/merge-policy.yml` (`hold_notify`, `skills_repository`), `.github/workflows/skills-sync.yml`, `scripts/setup-labels.ps1` (its default repository) and the Project link in `README.md`. Then push a second commit to `master` that changes every file in `.github/workflows/`; a trailing blank line is enough. GitHub does not register workflows that arrive in a repository's first push, so the dispatch-only and scheduled ones would never run (found 30 November: a later push that left them unchanged, and a branch that changed them, registered nothing). Check with `gh workflow list`: it should show all eleven.
 3. Run `scripts/setup-labels.ps1`, and set the variables `FACTORY_APP_CLIENT_ID`, `REVIEWER_APP_CLIENT_ID` and `REVIEWER_APP_SLUG`. Copy an existing factory Project and link it: `gh project copy <number> --source-owner <owner> --target-owner <owner> --title <repository>`, then `gh project link <new number> --owner <owner> --repo <owner>/<repository>` (gh needs the project scope). The copy keeps the views, their filters, the Status options and the built-in workflows (checked 30 November).
 4. Repository settings: the Actions token read-only by default; Dependabot alerts and security updates, secret scanning and push protection, and CodeQL default setup on.
 5. The `master` ruleset: pull request required with a code owner's review, approval of the most recent push, stale approvals dismissed, conversation resolution, required checks `dependency-review` and `pr-shape`, and a CodeQL rule (high or higher, or an error, blocks); admins may bypass for pull requests.
-6. Check it works: run the skills sync by hand and watch the merge gate merge it after the hold. Then file a one-line `risk:low`, `route:agent` ticket, triage it to `status:ready`, and watch it reach a merge with no one touching it.
+6. Check it works: run the skills sync by hand and watch the merge gate merge it after the hold (when the skills are already at `stable`, it runs and opens nothing). Then file a one-line `risk:low`, `route:agent` ticket, triage it to `status:ready`, and watch it reach a merge with no one touching it. On ai-bids-agentic-sdlc this took 35 minutes, 30 of them the hold.
 
 Later, once there is a stack, add `copilot-setup-steps.yml`.
 
@@ -55,5 +55,7 @@ Later, once there is a stack, add `copilot-setup-steps.yml`.
 3. A `factory-template` repository holding the factory files, with the team in `CODEOWNERS` and `hold_notify`, and the organisation's skills repository in `merge-policy.yml` and `skills-sync.yml`.
 4. Each new factory repository: create it from the template, set `factory` to true, run the label script, and turn on the security settings (or apply an organisation security configuration).
 5. Check it works, as in version A.
+
+Known gap: a repository created from the template gets its workflows in its first commit, so they are likely not registered either (see version A, step 2). The script does not yet push the second commit; until it does, push one by hand and check `gh workflow list`.
 
 Still to test in an organisation: the reviewer signing in with `GITHUB_TOKEN` and `copilot-requests: write` instead of a token, and whether one service account's Copilot seat covers all factory repositories.
