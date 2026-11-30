@@ -240,21 +240,24 @@ jobs:
             const open = JSON.parse(fs.readFileSync('open-threads.json', 'utf8'));
             const round = Number(fs.readFileSync('round.txt', 'utf8').trim());
 
-            // Lines a review comment may sit on: the new side of each diff hunk.
-            const inDiff = new Map();
-            let file = null, n = 0;
+            // Lines a review comment may sit on: the new side of each diff hunk, and the
+            // old side of a deleted file, which has no new side.
+            const inDiff = new Map(), deleted = new Map();
+            let file = null, gone = null, n = 0, o = 0;
             for (const line of fs.readFileSync('diff.patch', 'utf8').split('\n')) {
-              if (line.startsWith('diff --git')) { file = null; continue; }
+              if (line.startsWith('diff --git')) { file = null; gone = null; continue; }
+              if (line.startsWith('--- ')) { gone = line === '--- /dev/null' ? null : line.slice(4).replace(/^a\//, ''); continue; }
               if (line.startsWith('+++ ')) {
                 file = line === '+++ /dev/null' ? null : line.slice(4).replace(/^b\//, '');
                 if (file && !inDiff.has(file)) inDiff.set(file, new Set());
+                if (file) gone = null;
+                else if (gone && !deleted.has(gone)) deleted.set(gone, new Set());
                 continue;
               }
-              if (line.startsWith('--- ')) continue;
-              const hunk = line.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
-              if (hunk) { n = Number(hunk[1]); continue; }
-              if (!file) continue;
-              if (line.startsWith('+') || line.startsWith(' ')) inDiff.get(file).add(n++);
+              const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+              if (hunk) { o = Number(hunk[1]); n = Number(hunk[2]); continue; }
+              if (file && (line.startsWith('+') || line.startsWith(' '))) inDiff.get(file).add(n++);
+              else if (gone && line.startsWith('-')) deleted.get(gone).add(o++);
             }
 
             // The agent's words are untrusted: no HTML comments, so it cannot write a
@@ -264,14 +267,18 @@ jobs:
             review.notes = review.notes.map(clean);
             for (const f of review.findings) { f.body = clean(f.body); f.confirmed_by = clean(f.confirmed_by); }
 
-            // Every finding becomes a thread in this round's single review. One about a
-            // whole file sits on the file's first changed line and says so.
+            // Each finding becomes a thread in this round's single review where it can sit
+            // on a line of the diff. One about a whole file sits on the file's first
+            // changed line (or a deleted file's first line) and says so. The rest go in
+            // the review body.
             const text = (f, whole) => `**[${f.category}]** ${whole ? '_Applies to the whole file._ ' : ''}${f.body}\n\nConfirmed by: ${f.confirmed_by}`;
             const inline = [], unplaced = [];
             for (const f of review.findings) {
-              const lines = inDiff.get(f.path);
+              const lines = inDiff.get(f.path), old = deleted.get(f.path);
               if (f.line != null && lines?.has(f.line)) inline.push({ path: f.path, line: f.line, side: 'RIGHT', body: text(f, false) });
               else if (lines?.size) inline.push({ path: f.path, line: Math.min(...lines), side: 'RIGHT', body: text(f, true) });
+              else if (f.line != null && old?.has(f.line)) inline.push({ path: f.path, line: f.line, side: 'LEFT', body: text(f, false) });
+              else if (old?.size) inline.push({ path: f.path, line: Math.min(...old), side: 'LEFT', body: text(f, true) });
               else unplaced.push(f);
             }
 
@@ -279,43 +286,50 @@ jobs:
             const openIds = new Set(open.map(t => t.id));
             const fixed = [...new Set(review.fixed)].filter(id => openIds.has(id));
             const stillOpen = open.length - fixed.length;
-            const openAfter = stillOpen + inline.length;
 
             // The verdict comes from the findings and threads, not from the agent's word.
             const pass = review.findings.length === 0 && stillOpen === 0;
             const verdict = pass ? 'pass' : 'changes-needed';
             const roundsUsed = !pass && round - 1 >= MAX_FIX_ROUNDS;
 
-            const counts = [
-              review.findings.length ? `${review.findings.length} new thread${review.findings.length > 1 ? 's' : ''}` : 'no new threads',
-              fixed.length ? `${fixed.length} resolved` : null,
-              stillOpen ? `${stillOpen} still open` : null,
-            ].filter(Boolean).join(' · ');
-            const lines = [
-              `**Factory review · round ${round} · ${pass ? 'pass' : 'changes needed'}** · ${short}`,
-              '',
-              review.summary,
-              '',
-              counts,
-            ];
-            if (unplaced.length) lines.push('', '**Findings outside the changed files**', ...unplaced.map(f => `- ${text(f, false).replace(/\n\n/g, ' ')}`));
-            if (roundsUsed) lines.push('', `**${MAX_FIX_ROUNDS} fix rounds used and changes are still needed: a person decides.**`);
-            if (review.notes.length) lines.push('', `<details><summary>Notes (${Math.min(review.notes.length, 5)})</summary>`, '', ...review.notes.slice(0, 5).map(x => `- ${x}`), '', '</details>');
-            lines.push('',
-              `<!-- review-pr:verdict=${verdict} sha=${head} round=${round} -->`,
-              `<!-- review-pr:counts opened=${inline.length} resolved=${fixed.length} open=${openAfter} -->`);
-            const body = lines.join('\n');
+            // The review body for the findings that became threads and those listed in it.
+            const plural = (k, word) => `${k} ${word}${k === 1 ? '' : 's'}`;
+            const bodyFor = (threads, listed) => {
+              const counts = [
+                threads.length ? `${plural(threads.length, 'new thread')}` : 'no new threads',
+                listed.length ? `${plural(listed.length, 'finding')} in the body` : null,
+                fixed.length ? `${fixed.length} resolved` : null,
+                stillOpen ? `${stillOpen} still open` : null,
+              ].filter(Boolean).join(' · ');
+              const lines = [
+                `**Factory review · round ${round} · ${pass ? 'pass' : 'changes needed'}** · ${short}`,
+                '',
+                review.summary,
+                '',
+                counts,
+              ];
+              if (listed.length) lines.push('', '**Findings not on a line of the diff**', ...listed);
+              if (roundsUsed) lines.push('', `**${MAX_FIX_ROUNDS} fix rounds used and changes are still needed: a person decides.**`);
+              if (review.notes.length) lines.push('', `<details><summary>Notes (${Math.min(review.notes.length, 5)})</summary>`, '', ...review.notes.slice(0, 5).map(x => `- ${x}`), '', '</details>');
+              lines.push('',
+                `<!-- review-pr:verdict=${verdict} sha=${head} round=${round} -->`,
+                `<!-- review-pr:counts opened=${threads.length} resolved=${fixed.length} open=${stillOpen + threads.length} -->`);
+              return lines.join('\n');
+            };
+            const listedUnplaced = unplaced.map(f => `- ${text(f, false).replace(/\n\n/g, ' ')}`);
 
             // One review per round. A comment on a line GitHub will not take fails the
             // whole review, so then post it again with every finding in the body.
+            let opened = inline;
             try {
-              await github.rest.pulls.createReview({ owner, repo, pull_number, commit_id: head, event: 'COMMENT', body, comments: inline });
+              await github.rest.pulls.createReview({ owner, repo, pull_number, commit_id: head, event: 'COMMENT', body: bodyFor(inline, listedUnplaced), comments: inline });
             } catch (e) {
               core.warning(`Inline comments refused (${e.message}); posting them in the review body.`);
-              const extra = inline.map(c => `- \`${c.path}:${c.line}\` ${c.body.replace(/\n\n/g, ' ')}`);
-              await github.rest.pulls.createReview({ owner, repo, pull_number, commit_id: head, event: 'COMMENT',
-                body: body.replace('<!-- review-pr:verdict', () => ['**Findings**', ...extra, '', '<!-- review-pr:verdict'].join('\n')) });
+              opened = [];
+              const refused = inline.map(c => `- \`${c.path}:${c.line}\` ${c.body.replace(/\n\n/g, ' ')}`);
+              await github.rest.pulls.createReview({ owner, repo, pull_number, commit_id: head, event: 'COMMENT', body: bodyFor([], [...refused, ...listedUnplaced]) });
             }
+            const openAfter = stillOpen + opened.length;
 
             // Reply to each fixed thread, then resolve it. The builder never resolves.
             for (const id of fixed) {
@@ -363,4 +377,4 @@ jobs:
               : `${old}\n\n${status}`;
             if (newBody !== old) await github.rest.pulls.update({ owner, repo, pull_number, body: newBody });
 
-            core.info(`Round ${round}: ${verdict}; ${inline.length} new threads, ${unplaced.length} in body; resolved ${fixed.length}, ${openAfter} open.`);
+            core.info(`Round ${round}: ${verdict}; ${opened.length} new threads, ${review.findings.length - opened.length} in body; resolved ${fixed.length}, ${openAfter} open.`);
