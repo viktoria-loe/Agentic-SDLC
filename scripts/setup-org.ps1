@@ -296,6 +296,18 @@ function Edit-OwnerNames([string]$Dir) {
     if ($left) { Write-Warning "Still names ${SourceOwner}; check these by hand:`n$($left -join "`n")" }
 }
 
+function Remove-ReferenceOnlyFiles([string]$Dir) {
+    # The setup guide and this script stay in the reference repository: a copy goes stale as soon as the reference changes.
+    foreach ($file in "docs/factory/SETUP.md", "scripts/setup-org.ps1") {
+        $path = Join-Path $Dir $file
+        if (Test-Path $path) { Remove-Item -Force $path }
+    }
+    $readme = Join-Path $Dir "docs/factory/README.md"
+    $text = Get-Content -Raw $readme
+    if (-not $text.Contains("](SETUP.md)")) { throw "docs/factory/README.md no longer links SETUP.md; update Remove-ReferenceOnlyFiles." }
+    Set-Content -Path $readme -Value $text.Replace("](SETUP.md)", "](https://github.com/$SourceFactory/blob/master/docs/factory/SETUP.md)") -NoNewline -Encoding utf8NoBOM
+}
+
 function New-TemplateRepo {
     $full = "$Org/$TemplateRepo"
     if (Invoke-GhApi "repos/$full" -AllowNotFound) { Write-Host "$full exists; leaving it as it is (change it by pull request)."; return }
@@ -306,6 +318,7 @@ function New-TemplateRepo {
     # Only the files: the reference repository's history stays behind.
     Remove-Item -Recurse -Force (Join-Path $work ".git")
     Edit-OwnerNames $work
+    Remove-ReferenceOnlyFiles $work
 
     Invoke-Gh @("repo", "create", $full, "--private", "--description", "Template for factory repositories") | Out-Null
     Invoke-Git @("-C", $work, "init", "-q", "-b", "master")
