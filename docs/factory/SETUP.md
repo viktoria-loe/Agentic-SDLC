@@ -53,10 +53,10 @@ The two reference repositories hold every file to copy: [viktoria-loe/Agentic-SD
 1. A custom property `factory` (true or false) on the organisation, and an organisation ruleset on each default branch where `factory` is true, with the rules from version A.
 2. The skills repository, private, with its Actions access set to repositories in the organisation; push `main` and promote to `stable`.
 3. A `factory-template` repository holding the factory files, without this guide or the setup script (its README links to the reference copy), with the team in `CODEOWNERS` and `hold_notify`, and the organisation's skills repository in `merge-policy.yml` and `skills-sync.yml`.
-4. Each new factory repository: create it from the template, set `factory` to true, run the label script, and turn on the security settings (or apply an organisation security configuration).
+4. Each new factory repository: create it from the template; push a commit to `master` that adds a trailing blank line to each workflow GitHub has not registered (a repository made from a template gets its workflows in its first commit; see version A, step 2), and check `gh workflow list`; only then set `factory` to true, because the ruleset blocks pushes to `master`. Run the label script, and turn on the security settings (or apply an organisation security configuration).
 5. Check it works, as in version A.
 6. Once the repository has a stack, add its test check as in version A, in a repository ruleset of its own. The organisation ruleset also covers repositories with no tests yet, and a required check that never runs blocks every merge.
 
-Known gap: a repository created from the template gets its workflows in its first commit, so they are likely not registered either (see version A, step 2). The script does not yet push the second commit; until it does, push one by hand and check `gh workflow list`.
+The script does step 4's registration commit itself: it compares the files in `.github/workflows/` with the workflows GitHub lists, touches only the missing ones, and waits up to two minutes for them to appear. If `factory` is already true, it warns instead, and the commit goes in by pull request. Whether a template-created repository really lacks its workflows is still to be seen in an organisation; when nothing is missing, the script pushes nothing.
 
 Still to test in an organisation: the reviewer signing in with `GITHUB_TOKEN` and `copilot-requests: write` instead of a token, and whether one service account's Copilot seat covers all factory repositories.

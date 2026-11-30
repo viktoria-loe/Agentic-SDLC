@@ -25,8 +25,8 @@ Then it does each step below, skipping any that is already done:
   4. The factory-template repository, copied from the reference factory with
      the organisation's team and skills repository written in, marked as a
      template.
-  5. With -Repo: a new factory repository from the template, with `factory`
-     set to true, the labels, the security settings, access to the
+  5. With -Repo: a new factory repository from the template, with a commit
+     that registers its workflows, then `factory` set to true, the labels, the security settings, access to the
      organisation's secrets and variables, and a link to the Project.
 
 With -WhatIf it reads everything and changes nothing.
@@ -331,6 +331,43 @@ function New-TemplateRepo {
 
 # --- 5. A new factory repository -------------------------------------------
 
+function Get-UnregisteredWorkflows([string]$FullName) {
+    # The workflow files on master that GitHub Actions does not list as workflows.
+    $files = @(Invoke-GhApi "repos/$FullName/contents/.github/workflows?ref=master" |
+            Where-Object { $_.type -eq "file" -and $_.name -match '\.ya?ml$' } | ForEach-Object path)
+    $registered = @((Invoke-GhApi "repos/$FullName/actions/workflows?per_page=100").workflows.path)
+    return @($files | Where-Object { $_ -notin $registered })
+}
+
+function Register-Workflows([string]$FullName) {
+    # GitHub does not register the workflows in a repository's first commit, and a repository made from a
+    # template gets them in its first commit. A commit on master that changes them registers them (found
+    # 30 November on ai-bids-agentic-sdlc). It has to come before the ruleset applies, which blocks pushes.
+    $missing = Get-UnregisteredWorkflows $FullName
+    if (-not $missing) { Write-Host "All workflows in $FullName are registered."; return }
+
+    $factory = @(Invoke-GhApi "repos/$FullName/properties/values") | Where-Object property_name -EQ $PropertyName
+    if ($factory.value -eq "true") {
+        Write-Warning "$FullName has workflows GitHub has not registered: $($missing -join ', '). The ruleset blocks a push to master, so open a pull request that adds a trailing blank line to each, and check gh workflow list once it merges."
+        return
+    }
+    if (-not $Cmdlet.ShouldProcess($FullName, "push a commit to master that adds a trailing blank line to $($missing.Count) unregistered workflows")) { return }
+
+    $work = New-WorkFolder "$($FullName.Split('/')[1])-workflows"
+    Invoke-Gh @("repo", "clone", $FullName, $work, "--", "--branch", "master", "--depth", "1") | Out-Null
+    foreach ($path in $missing) { [IO.File]::AppendAllText((Join-Path $work $path), "`n") }
+    Invoke-Git (@("-C", $work, "add", "--") + $missing)
+    Invoke-Git @("-C", $work, "commit", "-q", "-m", "Register the factory workflows`n`nGitHub does not register workflows that arrive in a repository's first commit; changing them on master does.")
+    Invoke-Git @("-C", $work, "push", "https://github.com/$FullName.git", "master:master")
+
+    foreach ($try in 1..24) {
+        $missing = Get-UnregisteredWorkflows $FullName
+        if (-not $missing) { Write-Host "Registered the workflows in $FullName."; return }
+        Start-Sleep -Seconds 5
+    }
+    Write-Warning "$FullName still has unregistered workflows after two minutes: $($missing -join ', '). Check gh workflow list."
+}
+
 function New-FactoryRepo {
     $full = "$Org/$Repo"
     $repository = Invoke-GhApi "repos/$full" -AllowNotFound
@@ -343,6 +380,8 @@ function New-FactoryRepo {
         Wait-ForBranch $full "master"
         $repository = Invoke-GhApi "repos/$full"
     }
+
+    Register-Workflows $full
 
     if (-not $Cmdlet.ShouldProcess($full, "set $PropertyName, labels, security settings, secret and variable access, Project link")) { return }
 
