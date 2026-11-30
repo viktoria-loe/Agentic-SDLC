@@ -35,6 +35,10 @@ $PropertyName = "factory"; $RulesetName = "factory default branch"; $GitHubActio
 $Secrets = "FACTORY_APP_PRIVATE_KEY", "REVIEWER_APP_PRIVATE_KEY", "COPILOT_ASSIGN_TOKEN", "COPILOT_REVIEW_TOKEN"
 $Variables = "FACTORY_APP_CLIENT_ID", "REVIEWER_APP_CLIENT_ID", "REVIEWER_APP_SLUG"
 $ProjectNumber = 3
+# Taken from the script itself, so the test checks the list the script really uses.
+$assignment = $ast.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and $_.Left.VariablePath.UserPath -eq "ReferenceOnlyFiles" }
+if (-not $assignment) { throw "FAIL setup-org.ps1 no longer sets `$ReferenceOnlyFiles" }
+. ([scriptblock]::Create($assignment.Extent.Text))
 
 function Sort-Deep($o) {
     # Sorts dictionary keys all the way down, so two JSON bodies compare by content, not key order.
@@ -76,7 +80,8 @@ New-Item -ItemType Directory -Path $copy | Out-Null
 try {
     Get-ChildItem -Force $root | Where-Object Name -NE ".git" | Copy-Item -Recurse -Destination $copy
 
-    Edit-OwnerNames $copy 3>$null
+    $warnings = Edit-OwnerNames $copy 3>&1 | Where-Object { $_ -is [System.Management.Automation.WarningRecord] }
+    if ($warnings) { throw "FAIL the template still names the old owner outside the expected files: $warnings" }
     $expect = @{
         ".github/CODEOWNERS"                = "@phoenix/factory-owners"
         ".github/merge-policy.yml"          = "phoenix/agentic-skills"
@@ -93,10 +98,11 @@ try {
     Write-Host "PASS owner names rewritten in 5 files"
 
     Remove-ReferenceOnlyFiles $copy
-    foreach ($file in "docs/factory/SETUP.md", "scripts/setup-org.ps1") { if (Test-Path (Join-Path $copy $file)) { throw "FAIL $file still in the template" } }
+    foreach ($file in "docs/factory/SETUP.md", "scripts/setup-org.ps1", "scripts/tests/setup-org.tests.ps1") { if (Test-Path (Join-Path $copy $file)) { throw "FAIL $file still in the template" } }
+    if (-not (Test-Path (Join-Path $copy "scripts/tests/review-publish.test.mjs"))) { throw "FAIL the reviewer's test was left out of the template" }
     $readme = Get-Content -Raw (Join-Path $copy "docs/factory/README.md")
     if (-not $readme.Contains("(https://github.com/viktoria-loe/Agentic-SDLC/blob/master/docs/factory/SETUP.md)") -or $readme.Contains("](SETUP.md)")) { throw "FAIL README link" }
-    Write-Host "PASS template drops SETUP.md and setup-org.ps1, README links the reference guide"
+    Write-Host "PASS template drops SETUP.md, setup-org.ps1 and its tests, keeps the reviewer's test, README links the reference guide"
 }
 finally { Remove-Item -Recurse -Force $copy }
 
