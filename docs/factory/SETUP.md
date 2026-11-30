@@ -62,7 +62,7 @@ Still to test in an organisation: the reviewer signing in with `GITHUB_TOKEN` an
 
 ## After setup: start the project
 
-The factory works on an empty repository, but agents should not take product tickets until the steps below are done. All of them are `route:human`: a person works them with Claude Code.
+The factory works on an empty repository, but agents should not take product tickets until the steps below are done. All of them are `route:human`: a person works them with Claude Code, using the `start-project` skill (in `.github/skills/` once the skills sync has run). It finds the step the repository has reached and runs that one, so it can be picked up again days later.
 
 1. **Scoping call, before any grilling.** About an hour with a sponsor, the person who owns today's process, a content or subject expert, a security or data owner, and the factory owner. Walk through the last real piece of the work from start to finish, then settle: the problem and who has it; the first users and the task each does today; where the content and data live and what may not leave; the constraints (tools it must fit, where it may run, budget, dates); what a first version does and does not do; and one measure of success with today's number. Notes go in a table of topic, answer, open question and owner. A project name alone gives the grilling nothing to test (found 30 November on ai-bids-agentic-sdlc).
 2. **Grill the brief** from the call notes: the problem, who it is for, what "working" means, what is out of scope, the constraints. Save it as `docs/plans/0001-product-brief.md` by pull request. It makes no tickets.
