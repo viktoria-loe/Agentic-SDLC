@@ -8,4 +8,4 @@
 
 Tier 0 pull requests meet the merge policy and may be approved and merged by the factory when checks and review pass; tier 1 pull requests need a person to merge. Before an automatic merge, the factory gives people a 30-minute hold to add the `hold` label, which stops the merge.
 
-See [AGENTS.md](../../AGENTS.md) for the agent workflow and [merge policy](../../.github/merge-policy.yml) for merge rules.
+See [AGENTS.md](../../AGENTS.md) for the agent workflow and [merge policy](../../.github/merge-policy.yml) for merge rules. To build the factory in a new repository, see [SETUP.md](SETUP.md).
