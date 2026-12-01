@@ -85,3 +85,32 @@ Assert-Equal (Get-RequiredCheckNames @([pscustomobject]@{ type = "deletion" })) 
 if (Test-HasStack "## How to verify work`n`n- Install: _TODO_`n") { throw "FAIL AGENTS.md with _TODO_ read as having a stack" }
 if (-not (Test-HasStack "## How to verify work`n`n- Install: npm ci`n")) { throw "FAIL AGENTS.md with commands read as having no stack" }
 Write-Host "PASS required checks and the stack are read correctly"
+
+# --- A token that cannot see something --------------------------------------------
+
+Assert-Equal (Get-StatusForError "gh api repos/acme/product/actions/secrets failed: HTTP 403: Resource not accessible by integration") "SKIP" "a workflow token refused"
+Assert-Equal (Get-StatusForError "gh api repos/acme/product/actions/permissions/workflow failed: Must have admin rights to Repository. (HTTP 403)") "SKIP" "admin rights needed"
+Assert-Equal (Get-StatusForError "gh api repos/acme/product/branches/master failed: HTTP 404: Not Found") "FAIL" "a missing branch"
+Assert-Equal (Get-StatusForError "the security settings need admin access") "SKIP" "settings the token cannot see"
+Write-Host "PASS what the token cannot see is skipped; what is missing still fails"
+
+# --- The skills repository ---------------------------------------------------------
+
+$mainRules = @([pscustomobject]@{ type = "pull_request" }, [pscustomobject]@{ type = "required_status_checks"; parameters = [pscustomobject]@{ required_status_checks = @([pscustomobject]@{ context = "check" }) } })
+$stableRules = @([pscustomobject]@{ type = "deletion" })
+$workflows = ".github/workflows/check.yml", ".github/workflows/promote.yml", ".github/workflows/sync.yml"
+$manifest = '{ "name": "agentic-skills", "owner": { "name": "x" }, "plugins": [ { "name": "agentic-skills", "source": "./" } ] }'
+Assert-Equal (Test-SkillsRepository $mainRules $stableRules $workflows $manifest) @() "a protected skills repository"
+$problems = Test-SkillsRepository @([pscustomobject]@{ type = "deletion" }) @() @(".github/workflows/check.yml") "not json"
+foreach ($want in "pull request", "check", "stable", "promote.yml", "sync.yml", "marketplace") {
+    if (-not ($problems -match $want)) { throw "FAIL an unprotected skills repository did not report '$want': $($problems -join ' | ')" }
+}
+if (-not ((Test-SkillsRepository $mainRules $stableRules $workflows '{ "name": "x", "plugins": [] }') -match "plugin")) { throw "FAIL a marketplace with no plugins was not reported" }
+Write-Host "PASS the skills repository: its rulesets, its three workflows and its marketplace"
+
+# --- The linked Project ------------------------------------------------------------
+
+Assert-Equal (Get-ProjectStatus @("Factory") $true) "PASS" "a linked Project"
+Assert-Equal (Get-ProjectStatus @() $false) "FAIL" "no Project, seen by a person"
+Assert-Equal (Get-ProjectStatus @() $true) "SKIP" "no Project seen by a workflow token, which cannot see Projects"
+Write-Host "PASS a workflow token that sees no Project skips the check instead of failing it"

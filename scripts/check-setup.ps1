@@ -5,7 +5,8 @@ Checks that a factory repository is set up and current. It only reads.
 
 .DESCRIPTION
 Run it at the end of setup (docs/factory/SETUP.md) and after a change to the
-factory. Each check prints PASS, WARN or FAIL with what to do; the script exits
+factory, and every Monday from .github/workflows/setup-check.yml. Each check
+prints PASS, WARN, SKIP or FAIL with what to do; the script exits
 1 if anything failed. Every problem found while setting up
 ai-bids-agentic-sdlc on 30 November looked done and was not, and nothing said
 so; this is the thing that says so.
@@ -17,6 +18,8 @@ It checks:
   - the secrets, variables and labels the factory needs;
   - the security settings and the workflow token's default;
   - the shared skills: at the release stable points to, and each one loads;
+  - the skills repository itself: main and stable protected, its workflows
+    registered, its plugin listed;
   - the copied factory files match the reference repository, apart from the
     differences that are meant to be there;
   - a Project is linked.
@@ -112,6 +115,39 @@ function Test-HasStack([string]$AgentsText) {
     return [bool]$section -and $section -notmatch '_TODO_'
 }
 
+function Get-StatusForError([string]$Message) {
+    # A token that cannot see something (the weekly workflow's own token cannot list secrets or read admin
+    # settings) skips that check; anything else that stops a check is a failure.
+    if ($Message -match 'HTTP 403|Resource not accessible|Must have admin|need admin access') { return "SKIP" }
+    return "FAIL"
+}
+
+function Get-ProjectStatus([string[]]$Titles, [bool]$InWorkflow) {
+    # A workflow's own token is given an empty list of Projects rather than refused (seen on the weekly
+    # check's first run, 1 December), so none seen there is a skip, not a failure.
+    if (@($Titles | Where-Object { $_ }).Count) { return "PASS" }
+    if ($InWorkflow) { return "SKIP" }
+    return "FAIL"
+}
+
+function Test-SkillsRepository($MainRules, $StableRules, [string[]]$WorkflowPaths, [string]$Manifest) {
+    # What every factory repository trusts: main takes changes by pull request with the skill check,
+    # stable is never deleted, its three workflows run, and it serves the Claude Code plugin.
+    $problems = @()
+    if (-not ($MainRules | Where-Object type -EQ "pull_request")) { $problems += "main does not require a pull request" }
+    if ("check" -notin (Get-RequiredCheckNames $MainRules)) { $problems += "main does not require the check job" }
+    if (-not ($StableRules | Where-Object type -EQ "deletion")) { $problems += "stable can be deleted" }
+    foreach ($workflow in "check.yml", "promote.yml", "sync.yml") {
+        if (".github/workflows/$workflow" -notin $WorkflowPaths) { $problems += "$workflow is not registered" }
+    }
+    try {
+        $marketplace = $Manifest | ConvertFrom-Json
+        if (-not @($marketplace.plugins).Count) { $problems += "the marketplace lists no plugin" }
+    }
+    catch { $problems += "no valid .claude-plugin/marketplace.json, so developers cannot install the skills" }
+    return $problems
+}
+
 # --- Reading GitHub ------------------------------------------------------------
 
 function Invoke-GhApi {
@@ -155,8 +191,13 @@ $script:Results = [System.Collections.Generic.List[object]]::new()
 function Add-Result([string]$Status, [string]$Check, [string]$Detail) { $script:Results.Add([pscustomobject]@{ Status = $Status; Check = $Check; Detail = $Detail }) }
 
 function Invoke-Check([string]$Check, [scriptblock]$Body) {
-    # One check that cannot run is a failure of that check, not of the whole run.
-    try { & $Body } catch { Add-Result "FAIL" $Check "could not check: $($_.Exception.Message)" }
+    # One check that cannot run is a failure of that check, not of the whole run; one this token cannot see is skipped.
+    try { & $Body }
+    catch {
+        $message = $_.Exception.Message
+        if ((Get-StatusForError $message) -eq "SKIP") { Add-Result "SKIP" $Check "not visible to this token; run the check signed in as an admin to see it" }
+        else { Add-Result "FAIL" $Check "could not check: $message" }
+    }
 }
 
 if (-not $Repo) { $Repo = (& $gh repo view --json nameWithOwner --jq .nameWithOwner) }
@@ -217,8 +258,10 @@ Invoke-Check "Labels" {
 
 Invoke-Check "Settings" {
     $problems = @()
-    if ((Invoke-GhApi "repos/$Repo/actions/permissions/workflow").default_workflow_permissions -ne "read") { $problems += "the workflow token is not read-only by default" }
+    # Only an admin sees the security settings; to anyone else GitHub leaves them out rather than refusing.
     $security = $repository.security_and_analysis
+    if ($null -eq $security) { throw "the security settings need admin access" }
+    if ((Invoke-GhApi "repos/$Repo/actions/permissions/workflow").default_workflow_permissions -ne "read") { $problems += "the workflow token is not read-only by default" }
     foreach ($feature in "secret_scanning", "secret_scanning_push_protection", "dependabot_security_updates") {
         if ($security.$feature.status -ne "enabled") { $problems += "$feature is off" }
     }
@@ -251,6 +294,15 @@ Invoke-Check "Skills" {
     else { Add-Result "PASS" "Skills" "all $($folders.Count) load" }
 }
 
+Invoke-Check "Skills repository" {
+    $skillsRepo = Get-PolicyValue (Get-RepoFile $Repo ".github/merge-policy.yml" $Branch) "skills_repository"
+    if (-not $skillsRepo) { return }   # the Skills check already says so
+    $problems = Test-SkillsRepository @(Invoke-GhApi "repos/$skillsRepo/rules/branches/main") @(Invoke-GhApi "repos/$skillsRepo/rules/branches/stable") `
+        @((Invoke-GhApi "repos/$skillsRepo/actions/workflows?per_page=100").workflows.path) (Get-RepoFile $skillsRepo ".claude-plugin/marketplace.json" "main")
+    if ($problems) { Add-Result "FAIL" "Skills repository" "$($skillsRepo): $($problems -join '; ') (its README, Protecting main and stable)" }
+    else { Add-Result "PASS" "Skills repository" "$($skillsRepo): main and stable protected, its workflows registered, its plugin listed" }
+}
+
 Invoke-Check "Factory files current" {
     $reference = Get-ReferenceFromReadme (Get-RepoFile $Repo "docs/factory/README.md" $Branch)
     if ($reference -eq "self") { Add-Result "PASS" "Factory files current" "this is the reference repository"; return }
@@ -279,15 +331,20 @@ Invoke-Check "Factory files current" {
 Invoke-Check "Project" {
     $owner, $name = $Repo.Split("/")
     $projects = & $gh api graphql -f query="query{repository(owner:`"$owner`",name:`"$name`"){projectsV2(first:5){nodes{title}}}}" --jq '.data.repository.projectsV2.nodes[].title' 2>$null
-    if ($LASTEXITCODE -ne 0) { Add-Result "WARN" "Project" "could not read the linked Projects (gh needs the project scope: gh auth refresh -s project)" }
-    elseif (-not $projects) { Add-Result "FAIL" "Project" "no Project is linked (SETUP.md, version A step 3)" }
-    else { Add-Result "PASS" "Project" "linked: $($projects -join ', ')" }
+    if ($LASTEXITCODE -ne 0) { Add-Result "WARN" "Project" "could not read the linked Projects (gh needs the project scope: gh auth refresh -s project)"; return }
+    switch (Get-ProjectStatus @($projects) ($env:GITHUB_ACTIONS -eq "true")) {
+        "PASS" { Add-Result "PASS" "Project" "linked: $($projects -join ', ')" }
+        "SKIP" { Add-Result "SKIP" "Project" "a workflow's own token sees no Projects; run the check signed in as a person to see it" }
+        default { Add-Result "FAIL" "Project" "no Project is linked (SETUP.md, version A step 3)" }
+    }
 }
 
 # --- Report ------------------------------------------------------------------------
 
 $width = ($script:Results.Check | Measure-Object -Maximum Length).Maximum
 foreach ($r in $script:Results) { Write-Host ("{0,-4}  {1}  {2}" -f $r.Status, $r.Check.PadRight($width), $r.Detail) }
+$skipped = @($script:Results | Where-Object Status -EQ "SKIP").Count
+if ($skipped) { Write-Host "$skipped check(s) skipped: this token cannot see them. They fail only when someone changes them, which a person does by hand." }
 Write-Host "Not checked (no API shows them): the Apps' installations, Copilot's access to the repository, and the Project's auto-add workflow."
 $failed = @($script:Results | Where-Object Status -EQ "FAIL").Count
 if ($failed) { Write-Host "$failed check(s) failed."; exit 1 }
