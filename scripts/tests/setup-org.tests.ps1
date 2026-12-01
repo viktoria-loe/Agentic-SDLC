@@ -122,7 +122,7 @@ try {
 
     $warnings = New-TemplateFiles $copy $template "phoenix/factory" 3>&1 | Where-Object { $_ -is [System.Management.Automation.WarningRecord] }
     if ($warnings) { throw "FAIL the template still names the reference's owner: $warnings" }
-    $files = @(Get-ChildItem -Recurse -File $template | ForEach-Object { [IO.Path]::GetRelativePath($template, $_.FullName) -replace '\\', '/' })
+    $files = @(Get-ChildItem -Recurse -File -Force $template | ForEach-Object { [IO.Path]::GetRelativePath($template, $_.FullName) -replace '\\', '/' })
 
     foreach ($want in "AGENTS.md", ".github/CODEOWNERS", ".github/merge-policy.yml", ".github/workflows/pr-shape.yml", ".github/workflows/dependency-review.yml",
         ".github/workflows/review.yml", ".github/workflows/merge-gate.yml", ".github/workflows/skills-sync.yml", ".github/ISSUE_TEMPLATE/agent-task.yml", "docs/factory/README.md") {

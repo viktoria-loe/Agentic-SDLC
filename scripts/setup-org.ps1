@@ -283,8 +283,8 @@ function New-TemplateFiles([string]$Source, [string]$Dest, [string]$Factory) {
     foreach ($name in "SETUP.md", "github-quirks.md") { $text = $text.Replace("]($name)", "](https://github.com/$Factory/blob/master/docs/factory/$name)") }
     Set-Content -Path $readme -Value $text -NoNewline -Encoding utf8NoBOM
 
-    # Anything that still names the reference's owner is for a person to look at.
-    $left = Get-ChildItem -Path $Dest -Recurse -File | Select-String -SimpleMatch $SourceOwner
+    # Anything that still names the reference's owner is for a person to look at. -Force: on Linux, .github is hidden.
+    $left = Get-ChildItem -Path $Dest -Recurse -File -Force | Select-String -SimpleMatch $SourceOwner
     if ($left) { Write-Warning "Still names ${SourceOwner}; check these by hand:`n$($left -join "`n")" }
 }
 
