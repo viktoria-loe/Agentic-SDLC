@@ -2,9 +2,11 @@
 # their tickets from status:in-progress to status:in-review. Copilot always
 # leaves its pull request as a draft and cannot mark it ready itself.
 #
-# There is no "Copilot finished" trigger, so this looks for the
-# copilot_work_finished timeline event: after each Copilot session, and every
-# 15 minutes as a backstop. It is safe to run any number of times.
+# There is no "Copilot finished" trigger, so this looks for the undocumented
+# copilot_work_finished timeline event. copilot-watch.yml starts it after each
+# Copilot session; the schedule is a backstop that GitHub mostly skips. It is
+# safe to run any number of times. Evidence for all of this:
+# docs/factory/github-quirks.md.
 #
 # It uses the factory App token, never github.token: events caused by
 # github.token start no workflows, so pr-shape would not run on
@@ -20,9 +22,6 @@
 name: Mark ready
 
 on:
-  workflow_run:
-    workflows: [ "Copilot cloud agent" ]
-    types: [ completed ]
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:

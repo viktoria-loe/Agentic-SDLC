@@ -118,8 +118,8 @@ jobs:
             core.setOutput('asked', 'true');
             core.info(`Asked Copilot on #${pr.number} (round ${round}, ${threads.length} open threads).`);
 
-      # GitHub runs mark-ready's schedule hours late, so watch for Copilot's fix and
-      # start mark-ready then; it releases the held checks on Copilot's push.
+      # GitHub skips most of mark-ready's scheduled runs, so watch for Copilot's
+      # fix and start mark-ready then; it releases the held checks on Copilot's push.
       - name: Watch for Copilot to finish
         if: steps.ask.outputs.asked == 'true'
         env:

@@ -22,3 +22,5 @@ Every Monday the setup check (06:23 UTC) opens an issue if anything has drifted 
 - where a person stepped in, and reverts.
 
 A person reads the digest and files at most three changes with the **Factory improvement** issue form. Each change names the failure mode and its evidence, the part that failed, and where the change goes (a check first, AGENTS.md last). It also names a case that reproduces the failure, and the number it should move. Each improvement is then built like any other ticket. Next week's digest closes this week's.
+
+A step or workflow that works around GitHub or Copilot behaviour needs an entry in [github-quirks.md](github-quirks.md) with its evidence: a GitHub Docs page, or runs and pull requests where it happened. Without evidence it goes, or gets a test first.

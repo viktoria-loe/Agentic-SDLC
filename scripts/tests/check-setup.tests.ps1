@@ -55,6 +55,9 @@ if (Test-SameApartFromExpected ".github/workflows/review.yml" "uses: acme/x@1`n"
 $readmeOurs = "See [AGENTS.md](../../AGENTS.md). To build the factory, see [SETUP.md](https://github.com/acme/factory/blob/master/docs/factory/SETUP.md).`n"
 $readmeTheirs = "See [AGENTS.md](../../AGENTS.md). To build the factory, see [SETUP.md](SETUP.md).`n"
 if (-not (Test-SameApartFromExpected "docs/factory/README.md" $readmeOurs $readmeTheirs $names (".github/CODEOWNERS", "docs/factory/README.md"))) { throw "FAIL the SETUP.md link in docs/factory/README.md counted as a difference" }
+$quirksOurs = "Evidence: [github-quirks.md](https://github.com/acme/factory/blob/master/docs/factory/github-quirks.md).`n"
+$quirksTheirs = "Evidence: [github-quirks.md](github-quirks.md).`n"
+if (-not (Test-SameApartFromExpected "docs/factory/README.md" $quirksOurs $quirksTheirs $names (".github/CODEOWNERS", "docs/factory/README.md"))) { throw "FAIL the quirks register link in docs/factory/README.md counted as a difference" }
 Write-Host "PASS copied files: blank lines, line endings and owner names in the expected files are allowed; real changes are not"
 
 # --- Where the reference is ----------------------------------------------------
