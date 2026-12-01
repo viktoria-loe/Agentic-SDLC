@@ -122,6 +122,14 @@ function Get-StatusForError([string]$Message) {
     return "FAIL"
 }
 
+function Get-ProjectStatus([string[]]$Titles, [bool]$InWorkflow) {
+    # A workflow's own token is given an empty list of Projects rather than refused (seen on the weekly
+    # check's first run, 1 December), so none seen there is a skip, not a failure.
+    if (@($Titles | Where-Object { $_ }).Count) { return "PASS" }
+    if ($InWorkflow) { return "SKIP" }
+    return "FAIL"
+}
+
 function Test-SkillsRepository($MainRules, $StableRules, [string[]]$WorkflowPaths, [string]$Manifest) {
     # What every factory repository trusts: main takes changes by pull request with the skill check,
     # stable is never deleted, its three workflows run, and it serves the Claude Code plugin.
@@ -323,9 +331,12 @@ Invoke-Check "Factory files current" {
 Invoke-Check "Project" {
     $owner, $name = $Repo.Split("/")
     $projects = & $gh api graphql -f query="query{repository(owner:`"$owner`",name:`"$name`"){projectsV2(first:5){nodes{title}}}}" --jq '.data.repository.projectsV2.nodes[].title' 2>$null
-    if ($LASTEXITCODE -ne 0) { Add-Result "WARN" "Project" "could not read the linked Projects (gh needs the project scope: gh auth refresh -s project)" }
-    elseif (-not $projects) { Add-Result "FAIL" "Project" "no Project is linked (SETUP.md, version A step 3)" }
-    else { Add-Result "PASS" "Project" "linked: $($projects -join ', ')" }
+    if ($LASTEXITCODE -ne 0) { Add-Result "WARN" "Project" "could not read the linked Projects (gh needs the project scope: gh auth refresh -s project)"; return }
+    switch (Get-ProjectStatus @($projects) ($env:GITHUB_ACTIONS -eq "true")) {
+        "PASS" { Add-Result "PASS" "Project" "linked: $($projects -join ', ')" }
+        "SKIP" { Add-Result "SKIP" "Project" "a workflow's own token sees no Projects; run the check signed in as a person to see it" }
+        default { Add-Result "FAIL" "Project" "no Project is linked (SETUP.md, version A step 3)" }
+    }
 }
 
 # --- Report ------------------------------------------------------------------------
