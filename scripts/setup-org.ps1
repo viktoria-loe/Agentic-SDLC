@@ -76,12 +76,12 @@ $Secrets = "FACTORY_APP_PRIVATE_KEY", "REVIEWER_APP_PRIVATE_KEY", "COPILOT_ASSIG
 $Variables = "FACTORY_APP_CLIENT_ID", "REVIEWER_APP_CLIENT_ID", "REVIEWER_APP_SLUG"
 $GitHubActionsAppId = 15368   # the GitHub Actions integration, which reports the required checks
 # Files that stay in the reference repository: copies would go stale, or test a script the copy lacks.
-$ReferenceOnlyFiles = "docs/factory/SETUP.md", "scripts/setup-org.ps1", "scripts/setup-personal.ps1", "scripts/setup-common.ps1", "scripts/tests/setup-org.tests.ps1", "scripts/tests/setup-personal.tests.ps1"
+$ReferenceOnlyFiles = "docs/factory/SETUP.md", "scripts/setup-org.ps1", "scripts/setup-common.ps1", "scripts/tests/setup-org.tests.ps1"
 $SkillsMainRuleset = "main: pull requests with the skill check"
 $SkillsStableRuleset = "stable: only Promote to stable moves it"
 
 # --- Helpers ---------------------------------------------------------------
-# gh, git, the default-branch ruleset and workflow registration, shared with setup-personal.ps1.
+# gh, git, the default-branch ruleset and workflow registration, kept apart from this script.
 . (Join-Path $PSScriptRoot "setup-common.ps1")
 
 # --- 0. The person steps ---------------------------------------------------

@@ -1,4 +1,4 @@
-# Shared by setup-org.ps1 and setup-personal.ps1, which dot-source it. Reference-only:
+# Dot-sourced by setup-org.ps1. Reference-only:
 # the factory repositories those scripts make do not get it.
 #
 # The functions read these from the script that loads them: $gh, $Cmdlet (that script's
