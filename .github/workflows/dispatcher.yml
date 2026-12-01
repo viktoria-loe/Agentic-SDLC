@@ -79,8 +79,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh issue edit "$ISSUE" --repo "$REPO" --remove-label "status:ready" --add-label "status:in-progress"
 
-      # GitHub runs mark-ready's schedule hours late and holds its other trigger,
-      # so watch for Copilot to finish and start mark-ready then.
+      # GitHub skips most of mark-ready's scheduled runs, so watch for Copilot
+      # to finish and start mark-ready then (docs/factory/github-quirks.md).
       - name: Watch for Copilot to finish
         if: steps.current.outputs.dispatch == 'true'
         env:

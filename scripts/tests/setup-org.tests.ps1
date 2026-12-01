@@ -131,11 +131,12 @@ try {
     Write-Host "PASS owner names rewritten in 5 files"
 
     Remove-ReferenceOnlyFiles $copy
-    foreach ($file in "docs/factory/SETUP.md", "scripts/setup-org.ps1", "scripts/tests/setup-org.tests.ps1") { if (Test-Path (Join-Path $copy $file)) { throw "FAIL $file still in the template" } }
+    foreach ($file in "docs/factory/SETUP.md", "docs/factory/github-quirks.md", "scripts/setup-org.ps1", "scripts/tests/setup-org.tests.ps1") { if (Test-Path (Join-Path $copy $file)) { throw "FAIL $file still in the template" } }
     if (-not (Test-Path (Join-Path $copy "scripts/tests/review-publish.test.mjs"))) { throw "FAIL the reviewer's test was left out of the template" }
     $readme = Get-Content -Raw (Join-Path $copy "docs/factory/README.md")
     if (-not $readme.Contains("(https://github.com/viktoria-loe/Agentic-SDLC/blob/master/docs/factory/SETUP.md)") -or $readme.Contains("](SETUP.md)")) { throw "FAIL README link" }
-    Write-Host "PASS template drops SETUP.md, setup-org.ps1 and its tests, keeps the reviewer's test, README links the reference guide"
+    if (-not $readme.Contains("(https://github.com/viktoria-loe/Agentic-SDLC/blob/master/docs/factory/github-quirks.md)") -or $readme.Contains("](github-quirks.md)")) { throw "FAIL README quirks link" }
+    Write-Host "PASS template drops SETUP.md, the quirks register, setup-org.ps1 and its tests, keeps the reviewer's test, README links the reference's guide and register"
 }
 finally { Remove-Item -Recurse -Force $copy }
 

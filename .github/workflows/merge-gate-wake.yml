@@ -1,7 +1,7 @@
-# Starts the merge gate when a hold ends. GitHub runs this repository's
-# scheduled workflows hours late (the */15 merge gate ran at 19:58, 02:44 and
-# 11:27 on 26-27 November), so the gate cannot rely on its schedule to see a
-# hold end. When the gate posts a hold notice it starts this with the seconds
+# Starts the merge gate when a hold ends. GitHub skips most scheduled runs here
+# (the */15 merge gate ran 14 times in five days, not about 480: see
+# docs/factory/github-quirks.md), so the gate cannot rely on its schedule to see
+# a hold end. When the gate posts a hold notice it starts this with the seconds
 # left; this waits, then starts the gate. A workflow_dispatch made with the
 # workflow token does start a run, unlike other events from that token.
 #

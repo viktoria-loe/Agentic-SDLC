@@ -71,13 +71,14 @@ function Test-SkillFrontmatter([string]$Folder, [string]$Text) {
 
 function Test-SameApartFromExpected([string]$Path, [string]$Ours, [string]$Theirs, [string[]]$Names, [string[]]$Expected) {
     # Line endings, trailing spaces and trailing blank lines (the registration commit adds one) never count.
-    # In the files meant to name their own repository, lines naming either repository or owner, a Project, or
-    # the setup guide (the reference links it beside itself, a copy links the reference's) do not count either.
+    # In the files meant to name their own repository, lines naming either repository or owner, a Project, the
+    # setup guide or the quirks register (the reference links them beside itself, a copy links the reference's)
+    # do not count either.
     $normalise = {
         param($text)
         $lines = @(($text -replace "`r`n", "`n").TrimEnd() -split "`n" | ForEach-Object { $_.TrimEnd() })
         if ($Path -in $Expected) {
-            $lines = @($lines | Where-Object { $line = $_; -not ($Names | Where-Object { $line.Contains($_) }) -and $line -notmatch '/projects/\d+|\]\(SETUP\.md\)' })
+            $lines = @($lines | Where-Object { $line = $_; -not ($Names | Where-Object { $line.Contains($_) }) -and $line -notmatch '/projects/\d+|\]\((SETUP|github-quirks)\.md\)' })
         }
         $lines -join "`n"
     }

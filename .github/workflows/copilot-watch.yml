@@ -1,7 +1,6 @@
-# Watches for Copilot to finish, then starts mark-ready. GitHub runs this
-# repository's scheduled workflows hours late, and mark-ready's own trigger
-# (the Copilot cloud agent run completing) is held for approval like every run
-# Copilot's activity starts. The dispatcher starts this when it assigns Copilot,
+# Watches for Copilot to finish, then starts mark-ready. GitHub skips most
+# scheduled runs here, and a trigger on the Copilot cloud agent run completing
+# is held for approval like every run Copilot starts (docs/factory/github-quirks.md). The dispatcher starts this when it assigns Copilot,
 # and the review follow-up when it asks Copilot for fixes.
 #
 # Every two minutes, for up to `minutes`, it looks for an open copilot/ pull
@@ -9,7 +8,7 @@
 # start; then it starts mark-ready, which marks the draft ready and releases
 # the held checks. If Copilot never finishes, it starts the merge gate at the
 # end, which sends the stalled draft to a person. Waiting costs runner time: free on a public repository,
-# billed minutes on a private one. mark-ready's schedule stays as a safety net.
+# billed minutes on a private one. mark-ready's schedule stays as a backstop.
 name: Copilot watch
 
 on:
