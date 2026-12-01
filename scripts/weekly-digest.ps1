@@ -57,7 +57,12 @@ function Get-FindingCategory([string]$Body) {
     return "other"
 }
 
-function Test-PersonResolved($Thread) { return $Thread.resolvedBy.__typename -eq "User" }
+function Test-PersonResolved($Thread) {
+    # GitHub reports an App resolving a thread as a User whose login ends in "[bot]" (seen on digest #79),
+    # and Copilot as a User named "Copilot"; neither is a person.
+    $by = $Thread.resolvedBy
+    return $by.__typename -eq "User" -and $by.login -notmatch '\[bot\]$' -and $by.login -ne "Copilot"
+}
 
 function Test-WontFix($Thread) { return [bool]($Thread.comments.nodes | Where-Object { $_.body -match "won'?t fix" }) }
 
