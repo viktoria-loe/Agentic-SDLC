@@ -96,6 +96,47 @@ function Get-HoursToMerge($ReadyAt, $CreatedAt, $MergedAt) {
 
 function Test-Revert([string]$Title) { return $Title -match '^Revert\b' }
 
+function Get-RevertedNumber([string]$Body) {
+    # GitHub's Revert button writes "Reverts <owner>/<repo>#<number>" at the top of the revert's body.
+    if ($Body -match '(?m)^Reverts \S+#(\d+)') { return [int]$Matches[1] }
+    return $null
+}
+
+function Get-TicketReadyAt($Tickets) {
+    # When the work became ready: each ticket's last status:ready label (a ticket sent back to triage and made
+    # ready again starts over), and the earliest of those when a pull request closes several tickets.
+    $times = @(foreach ($t in @($Tickets)) {
+            $ready = @($t.timelineItems.nodes | Where-Object { $_.label.name -eq "status:ready" })
+            if ($ready) { $ready[-1].createdAt }
+        })
+    if (-not $times) { return $null }
+    return @($times | Sort-Object { [datetime]$_ })[0]
+}
+
+function Get-Median($Values) {
+    $sorted = @($Values | Where-Object { $null -ne $_ } | Sort-Object)
+    if (-not $sorted) { return $null }
+    $mid = [Math]::Floor($sorted.Count / 2)
+    if ($sorted.Count % 2) { return $sorted[$mid] }
+    return ($sorted[$mid - 1] + $sorted[$mid]) / 2
+}
+
+function Get-Measures($Merged, $Reverted = @()) {
+    # The numbers the factory is judged by, over the agents' pull requests only: people's own work on the
+    # factory would swamp them. No person stepped in when the merge gate merged it, no person resolved or
+    # answered won't fix to a thread, and it did not merge with the reviewer's changes still needed. An agent pull
+    # request the reviewer passed that a pull request merged this week reverted (whenever it merged) is a miss by
+    # the reviewer; $Reverted holds those reverted pull requests.
+    $agent = @($Merged | Where-Object Agent)
+    $untouched = @($agent | Where-Object { $_.MergedByGate -and $_.PersonResolved -eq 0 -and $_.WontFix -eq 0 -and $_.Final -ne "changes needed" })
+    return [pscustomobject]@{
+        AgentMerged       = $agent.Count
+        Untouched         = $untouched.Count
+        MedianTicketHours = Get-Median @($agent | ForEach-Object TicketHours)
+        ReviewerMissed    = @($Reverted | Where-Object { $_.Agent -and $_.Final -eq "pass" }).Count
+    }
+}
+
 function Format-Digest($Week) {
     $merged = @($Week.Merged)
     $byGate = @($merged | Where-Object MergedByGate).Count
@@ -112,9 +153,16 @@ function Format-Digest($Week) {
         ""
         "$(& $plural $merged.Count 'pull request') merged ($byGate by the merge gate, $($merged.Count - $byGate) by a person); $($closed.Count) closed without merging; $($firstPushRed.Count) with CI red on the first push; $($sentBack.Count) sent back by the reviewer; $(& $plural $personResolved 'review thread') resolved by a person; $(& $plural $reverts.Count 'revert')."
         ""
-        "## Merged"
+        "## Measures"
         ""
     )
+    $m = Get-Measures $merged @($Week.Reverted)
+    $lines += if ($m.AgentMerged) {
+        $hours = if ($null -ne $m.MedianTicketHours) { [Math]::Round($m.MedianTicketHours, 1) } else { "no ticket made ready" }
+        "Agent pull requests merged: $($m.AgentMerged). With no person stepping in: $($m.Untouched) of $($m.AgentMerged) ($([Math]::Round(100 * $m.Untouched / $m.AgentMerged))%). Hours from ticket ready to merged, median: $hours. Reverted after the reviewer passed them: $($m.ReviewerMissed)."
+    }
+    else { "No agent pull request merged this week, so there is nothing to measure the factory by." }
+    $lines += "", "## Merged", ""
     if ($merged) {
         $lines += "| Pull request | Merged by | Hours to merge | Review |"
         $lines += "| --- | --- | --- | --- |"
@@ -185,8 +233,9 @@ query($q: String!) {
   search(query: $q, type: ISSUE, first: 100) {
     issueCount
     nodes { ... on PullRequest {
-      number title url createdAt mergedAt
+      number title url body createdAt mergedAt headRefName
       mergedBy { __typename login }
+      closingIssuesReferences(first: 5) { nodes { timelineItems(itemTypes: [LABELED_EVENT], last: 30) { nodes { ... on LabeledEvent { createdAt label { name } } } } } }
       timelineItems(itemTypes: [READY_FOR_REVIEW_EVENT], last: 1) { nodes { ... on ReadyForReviewEvent { createdAt } } }
       commits(first: 1) { nodes { commit { statusCheckRollup { state } } } }
       reviews(first: 50) { nodes { body } }
@@ -231,10 +280,14 @@ query($q: String!) {
     $merged = foreach ($pr in $answer.data.search.nodes) {
         $review = Get-ReviewRounds @($pr.reviews.nodes.body)
         $threads = @($pr.reviewThreads.nodes)
+        $readyAt = Get-TicketReadyAt @($pr.closingIssuesReferences.nodes)
         [pscustomobject]@{
             Number         = $pr.number
             Title          = $pr.title
             Url            = $pr.url
+            # The Copilot cloud agent's branches start with copilot/; everything else is a person's (or a sync's).
+            Agent          = $pr.headRefName -like "copilot/*"
+            TicketHours    = if ($readyAt) { [Math]::Round(([datetime]$pr.mergedAt - [datetime]$readyAt).TotalHours, 1) } else { $null }
             MergedByGate   = $pr.mergedBy.__typename -eq "Bot"
             Hours          = Get-HoursToMerge $pr.timelineItems.nodes[0].createdAt $pr.createdAt $pr.mergedAt
             Rounds         = $review.Rounds
@@ -260,9 +313,17 @@ query($q: String!) {
     }
 
     $note = if ($answer.data.search.issueCount -gt 100) { " (the first 100 of $($answer.data.search.issueCount))" } else { "" }
+    # The pull requests this week's reverts undid, whenever they merged: was each an agent's that the reviewer passed?
+    $owner, $name = $FullName.Split("/")
+    $reverted = foreach ($number in @($answer.data.search.nodes | ForEach-Object { Get-RevertedNumber $_.body } | Where-Object { $_ })) {
+        $original = & $gh api graphql -f query='query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { pullRequest(number: $n) { headRefName reviews(first: 50) { nodes { body } } } } }' -f o=$owner -f r=$name -F n=$number | ConvertFrom-Json -Depth 20
+        $p = $original.data.repository.pullRequest
+        if ($p) { [pscustomobject]@{ Number = $number; Agent = $p.headRefName -like "copilot/*"; Final = (Get-ReviewRounds @($p.reviews.nodes.body)).Final } }
+    }
+
     return [pscustomobject]@{
         Repo = "$FullName$note"; From = $from.ToString("yyyy-MM-dd"); To = $to.ToString("yyyy-MM-dd")
-        Merged = @($merged); Waiting = $waiting; Setup = $setup
+        Merged = @($merged); Waiting = $waiting; Setup = $setup; Reverted = @($reverted)
         Closed = @($closed); FirstPushRed = $firstPushRed; Reviewer = $reviewer
     }
 }
