@@ -9,3 +9,16 @@
 Tier 0 pull requests meet the merge policy and may be approved and merged by the factory when checks and review pass; tier 1 pull requests need a person to merge. Before an automatic merge, the factory gives people a 30-minute hold to add the `hold` label, which stops the merge.
 
 See [AGENTS.md](../../AGENTS.md) for the agent workflow and [merge policy](../../.github/merge-policy.yml) for merge rules. To build the factory in a new repository, see [SETUP.md](SETUP.md).
+
+## How the factory improves itself
+
+Every Monday the setup check (06:23 UTC) opens an issue if anything has drifted or broken, and the weekly digest (07:07 UTC) opens one issue with the week's record. The record covers:
+
+- what merged and how the reviewer judged it;
+- what was closed without merging;
+- CI red on the first push;
+- what was sent back;
+- how often people overruled the reviewer;
+- where a person stepped in, and reverts.
+
+A person reads the digest and files at most three changes with the **Factory improvement** issue form. Each change names the failure mode and its evidence, the part that failed, and where the change goes (a check first, AGENTS.md last). It also names a case that reproduces the failure, and the number it should move. Each improvement is then built like any other ticket. Next week's digest closes this week's.

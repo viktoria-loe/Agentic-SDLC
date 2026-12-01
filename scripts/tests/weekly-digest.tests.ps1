@@ -67,6 +67,32 @@ Expect (Get-HoursToMerge $null "2026-12-01T09:00:00Z" "2026-12-01T09:45:00Z") 0.
 Expect @((Test-Revert "Revert `"Add a thing`""), (Test-Revert "Add a thing")) @($true, $false) "a reverted merge"
 Write-Host "PASS findings by category, who resolved a thread, won't-fix answers, hours to merge and reverts"
 
+# --- Who is a person, closing reasons, first pushes and the reviewer's agreement ------------
+
+Expect @((Test-NotAPerson ([pscustomobject]@{ __typename = "Bot"; login = "agentic-sdlc-reviewer" })),
+    (Test-NotAPerson ([pscustomobject]@{ __typename = "User"; login = "agentic-sdlc-reviewer[bot]" })),
+    (Test-NotAPerson ([pscustomobject]@{ __typename = "User"; login = "Copilot" })),
+    (Test-NotAPerson ([pscustomobject]@{ __typename = "User"; login = "owner" }))) @($true, $true, $true, $false) "who is not a person"
+
+Expect (Get-CloseReason "Folded into #49, which changes the same lines. More text follows here.") "Folded into #49, which changes the same lines." "a closing comment's first sentence"
+Expect (Get-CloseReason "") "no reason given" "no closing comment"
+Expect ((Get-CloseReason ("x" * 300)).Length -le 121) $true "a long comment is cut short"
+
+Expect @((Test-FirstPushRed "FAILURE"), (Test-FirstPushRed "ERROR"), (Test-FirstPushRed "SUCCESS"), (Test-FirstPushRed $null)) @($true, $true, $false, $false) "CI red on the first push"
+
+$reviewerThread = { param($resolvedBy, $reply) [pscustomobject]@{
+        resolvedBy = $resolvedBy
+        comments   = [pscustomobject]@{ nodes = @([pscustomobject]@{ author = [pscustomobject]@{ __typename = "Bot"; login = "agentic-sdlc-reviewer" }; body = "**[test]** missing" }) + @(if ($reply) { [pscustomobject]@{ author = [pscustomobject]@{ __typename = "User"; login = "owner" }; body = $reply } }) } } }
+$threads = @(
+    (& $reviewerThread ([pscustomobject]@{ __typename = "User"; login = "agentic-sdlc-reviewer[bot]" }) "")   # the reviewer closed its own
+    (& $reviewerThread ([pscustomobject]@{ __typename = "User"; login = "owner" }) "")                        # a person resolved it
+    (& $reviewerThread $null "Won't fix: out of scope.")                                                       # answered won't fix
+    [pscustomobject]@{ resolvedBy = $null; comments = [pscustomobject]@{ nodes = @([pscustomobject]@{ author = [pscustomobject]@{ __typename = "User"; login = "owner" }; body = "a person's own note" }) } }
+)
+$agreement = Get-ReviewerAgreement $threads
+Expect @($agreement.ReviewerThreads, $agreement.Overruled) @(3, 2) "the reviewer's threads, and how many people overruled or took over"
+Write-Host "PASS who is a person, closing reasons, CI red on the first push and the reviewer's agreement"
+
 # --- The digest itself -----------------------------------------------------------------
 
 $week = [pscustomobject]@{
@@ -77,6 +103,9 @@ $week = [pscustomobject]@{
         [pscustomobject]@{ Number = 12; Title = "Bring in the check"; Url = "u12"; MergedByGate = $false; Hours = 1.0; Rounds = 1; SentBack = $true; Final = "changes needed"; Findings = @("criterion", "criterion"); PersonResolved = 2; WontFix = 0; Revert = $false }
     )
     Waiting  = @([pscustomobject]@{ Number = 30; Title = "Old reviewer"; Url = "u30"; Why = "needs-person" })
+    Closed   = @([pscustomobject]@{ Number = 48; Title = "Gate notice"; Url = "u48"; ClosedBy = "owner"; Reason = "Folded into #49." })
+    FirstPushRed = @([pscustomobject]@{ Number = 74; Title = "Weekly setup check"; Url = "u74" })
+    Reviewer = [pscustomobject]@{ ReviewerThreads = 5; Overruled = 2 }
     Setup    = "Nothing failed (run 1 December)"
 }
 $md = Format-Digest $week
@@ -89,7 +118,10 @@ foreach ($want in @(
         "criterion 2", "scope 1",
         "[#30](u30)", "needs-person",
         "Nothing failed (run 1 December)",
-        "Pick one to three changes")) {
+        "Pick at most three changes", "Factory improvement",
+        "1 closed without merging", "## Closed without merging", "[#48](u48) Gate notice: closed by owner: Folded into #49.",
+        "1 with CI red on the first push", "## CI red on the first push",
+        "## The reviewer and people", "People overruled or took over 2 of the reviewer's 5 threads (40%)")) {
     if (-not $md.Contains($want)) { throw "FAIL the digest lacks '$want':`n$md" }
 }
 if ($md -notmatch "## Reverts\s+None\.") { throw "FAIL a week with no reverts should say None.`n$md" }

@@ -57,11 +57,34 @@ function Get-FindingCategory([string]$Body) {
     return "other"
 }
 
+function Test-NotAPerson($Actor) {
+    # GitHub reports an App as a Bot, or, resolving a thread, as a User whose login ends in "[bot]" (seen on
+    # digest #79); Copilot comes as a User named "Copilot". None of them is a person.
+    return $Actor.__typename -eq "Bot" -or $Actor.login -match '\[bot\]$' -or $Actor.login -eq "Copilot"
+}
+
 function Test-PersonResolved($Thread) {
-    # GitHub reports an App resolving a thread as a User whose login ends in "[bot]" (seen on digest #79),
-    # and Copilot as a User named "Copilot"; neither is a person.
     $by = $Thread.resolvedBy
-    return $by.__typename -eq "User" -and $by.login -notmatch '\[bot\]$' -and $by.login -ne "Copilot"
+    return [bool]$by -and -not (Test-NotAPerson $by)
+}
+
+function Get-CloseReason([string]$Comment) {
+    # The closing comment's first sentence, or its first 120 characters.
+    $text = ($Comment -replace '\s+', ' ').Trim()
+    if (-not $text) { return "no reason given" }
+    if ($text -match '^(.{1,120}?[.!?])(\s|$)') { return $Matches[1] }
+    if ($text.Length -le 120) { return $text }
+    return $text.Substring(0, 119) + "…"
+}
+
+function Test-FirstPushRed($State) { return $State -in "FAILURE", "ERROR" }
+
+function Get-ReviewerAgreement($Threads) {
+    # The reviewer's threads are the ones a non-person started. People "overruled or took over" when a person
+    # resolved the thread or answered it won't fix, instead of the reviewer closing it after a fix.
+    $reviewer = @($Threads | Where-Object { $first = $_.comments.nodes[0].author; $first -and (Test-NotAPerson $first) })
+    $overruled = @($reviewer | Where-Object { (Test-PersonResolved $_) -or (Test-WontFix $_) })
+    return [pscustomobject]@{ ReviewerThreads = $reviewer.Count; Overruled = $overruled.Count }
 }
 
 function Test-WontFix($Thread) { return [bool]($Thread.comments.nodes | Where-Object { $_.body -match "won'?t fix" }) }
@@ -82,10 +105,12 @@ function Format-Digest($Week) {
     $link = { param($p) "[#$($p.Number)]($($p.Url))" }
     $plural = { param($n, $word) "$n $word$(if ($n -eq 1) { '' } else { 's' })" }
 
+    $closed = @($Week.Closed)
+    $firstPushRed = @($Week.FirstPushRed)
     $lines = @(
         "# Factory digest: $($Week.Repo), $($Week.From) to $($Week.To)"
         ""
-        "$(& $plural $merged.Count 'pull request') merged ($byGate by the merge gate, $($merged.Count - $byGate) by a person); $($sentBack.Count) sent back by the reviewer; $(& $plural $personResolved 'review thread') resolved by a person; $(& $plural $reverts.Count 'revert')."
+        "$(& $plural $merged.Count 'pull request') merged ($byGate by the merge gate, $($merged.Count - $byGate) by a person); $($closed.Count) closed without merging; $($firstPushRed.Count) with CI red on the first push; $($sentBack.Count) sent back by the reviewer; $(& $plural $personResolved 'review thread') resolved by a person; $(& $plural $reverts.Count 'revert')."
         ""
         "## Merged"
         ""
@@ -103,6 +128,12 @@ function Format-Digest($Week) {
     }
     else { $lines += "None." }
 
+    $lines += "", "## Closed without merging", ""
+    $lines += if ($closed) { $closed | ForEach-Object { "- $(& $link $_) $($_.Title): closed by $($_.ClosedBy): $($_.Reason)" } } else { "None." }
+
+    $lines += "", "## CI red on the first push", ""
+    $lines += if ($firstPushRed) { $firstPushRed | ForEach-Object { "- $(& $link $_) $($_.Title)" } } else { "None." }
+
     $lines += "", "## Sent back by the reviewer", ""
     if ($sentBack) {
         foreach ($p in $sentBack) {
@@ -116,6 +147,13 @@ function Format-Digest($Week) {
     $lines += "", "## Findings by category", ""
     $categories = @($merged | ForEach-Object { $_.Findings } | Where-Object { $_ } | Group-Object | Sort-Object Count -Descending)
     $lines += if ($categories) { ($categories | ForEach-Object { "$($_.Name) $($_.Count)" }) -join ", " } else { "None." }
+
+    $lines += "", "## The reviewer and people", ""
+    $agree = $Week.Reviewer
+    $lines += if ($agree -and $agree.ReviewerThreads) {
+        "People overruled or took over $($agree.Overruled) of the reviewer's $($agree.ReviewerThreads) threads ($([Math]::Round(100 * $agree.Overruled / $agree.ReviewerThreads))%): a person resolved them or answered won't fix, instead of the reviewer closing them after a fix. A high share means the reviewer and people disagree, or the reviewer cannot close what was fixed outside the code."
+    }
+    else { "The reviewer opened no threads." }
 
     $lines += "", "## Where a person stepped in", ""
     $stepped = @()
@@ -132,7 +170,7 @@ function Format-Digest($Week) {
 
     $lines += "", "## Setup check", "", $Week.Setup
     $lines += "", "## For the weekly review", ""
-    $lines += "Pick one to three changes to the factory from this week (a skill, a line in AGENTS.md's ""Things agents get wrong"", the merge policy or a workflow) and file each as a ``track:factory`` ticket. A sent-back pull request, a thread a person had to resolve and a revert are the places to look first. Close this issue when the review is done."
+    $lines += "Pick at most three changes to the factory from this week, most frequent and most severe first, and file each with the **Factory improvement** issue form: the failure mode and its evidence, the part that failed, where the change goes (a check first, then the reviewer's skill, then a skill's gotchas, AGENTS.md only as a pointer), a case that reproduces it, and the number it should move with its counter-metric. A pull request closed without merging, CI red on the first push, a sent-back pull request, a thread a person had to take over and a revert are the places to look first. Close this issue when the review is done; next week's digest closes it otherwise."
     return $lines -join "`n"
 }
 
@@ -141,6 +179,7 @@ function Format-Digest($Week) {
 function Get-Week([string]$FullName, [int]$DaysBack) {
     $to = (Get-Date).ToUniversalTime()
     $from = $to.AddDays(-$DaysBack)
+    $since = $from.ToString('yyyy-MM-dd')
     $query = @'
 query($q: String!) {
   search(query: $q, type: ISSUE, first: 100) {
@@ -149,14 +188,46 @@ query($q: String!) {
       number title url createdAt mergedAt
       mergedBy { __typename login }
       timelineItems(itemTypes: [READY_FOR_REVIEW_EVENT], last: 1) { nodes { ... on ReadyForReviewEvent { createdAt } } }
+      commits(first: 1) { nodes { commit { statusCheckRollup { state } } } }
       reviews(first: 50) { nodes { body } }
-      reviewThreads(first: 50) { nodes { resolvedBy { __typename login } comments(first: 10) { nodes { body } } } }
+      reviewThreads(first: 50) { nodes { resolvedBy { __typename login } comments(first: 10) { nodes { author { __typename login } body } } } }
     } }
   }
 }
 '@
-    $answer = & $gh api graphql -f query=$query -f q="repo:$FullName is:pr merged:>=$($from.ToString('yyyy-MM-dd'))" | ConvertFrom-Json -Depth 50
+    $answer = & $gh api graphql -f query=$query -f q="repo:$FullName is:pr merged:>=$since" | ConvertFrom-Json -Depth 50
     if ($LASTEXITCODE -ne 0) { throw "Could not read $FullName's pull requests." }
+
+    $closedQuery = @'
+query($q: String!) {
+  search(query: $q, type: ISSUE, first: 100) {
+    nodes { ... on PullRequest {
+      number title url
+      timelineItems(itemTypes: [CLOSED_EVENT], last: 1) { nodes { ... on ClosedEvent { actor { __typename login } } } }
+      comments(last: 1) { nodes { body } }
+      commits(first: 1) { nodes { commit { statusCheckRollup { state } } } }
+      reviewThreads(first: 50) { nodes { resolvedBy { __typename login } comments(first: 10) { nodes { author { __typename login } body } } } }
+    } }
+  }
+}
+'@
+    $closedAnswer = & $gh api graphql -f query=$closedQuery -f q="repo:$FullName is:pr is:closed is:unmerged closed:>=$since" | ConvertFrom-Json -Depth 50
+    if ($LASTEXITCODE -ne 0) { throw "Could not read $FullName's closed pull requests." }
+    $closedPrs = @($closedAnswer.data.search.nodes)
+    $closed = foreach ($pr in $closedPrs) {
+        $actor = $pr.timelineItems.nodes[0].actor
+        [pscustomobject]@{
+            Number = $pr.number; Title = $pr.title; Url = $pr.url
+            ClosedBy = if (-not $actor) { "unknown" } elseif (Test-NotAPerson $actor) { "the factory ($($actor.login))" } else { $actor.login }
+            Reason = Get-CloseReason $pr.comments.nodes[0].body
+        }
+    }
+
+    $allPrs = @($answer.data.search.nodes) + $closedPrs
+    $firstPushRed = @($allPrs | Where-Object { Test-FirstPushRed $_.commits.nodes[0].commit.statusCheckRollup.state } |
+            ForEach-Object { [pscustomobject]@{ Number = $_.number; Title = $_.title; Url = $_.url } })
+    $reviewer = Get-ReviewerAgreement @($allPrs | ForEach-Object { $_.reviewThreads.nodes })
+
     $merged = foreach ($pr in $answer.data.search.nodes) {
         $review = Get-ReviewRounds @($pr.reviews.nodes.body)
         $threads = @($pr.reviewThreads.nodes)
@@ -192,6 +263,7 @@ query($q: String!) {
     return [pscustomobject]@{
         Repo = "$FullName$note"; From = $from.ToString("yyyy-MM-dd"); To = $to.ToString("yyyy-MM-dd")
         Merged = @($merged); Waiting = $waiting; Setup = $setup
+        Closed = @($closed); FirstPushRed = $firstPushRed; Reviewer = $reviewer
     }
 }
 

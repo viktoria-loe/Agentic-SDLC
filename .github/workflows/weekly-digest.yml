@@ -63,6 +63,13 @@ jobs:
             gh issue edit "$issue" --repo "$GITHUB_REPOSITORY" --body-file body.md
             echo "Updated #$issue."
           else
-            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file body.md \
-              --label "track:factory" --label "status:triage"
+            url=$(gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file body.md \
+              --label "track:factory" --label "status:triage")
+            echo "Opened $url."
+            # Earlier weeks' digests still open close in favour of this one, so the queue holds one.
+            for old in $(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 50 --json number,title \
+                --jq "map(select((.title | startswith(\"Factory digest: week of \")) and .title != \"$title\")) | .[].number"); do
+              gh issue close "$old" --repo "$GITHUB_REPOSITORY" --comment "Superseded by this week's digest: $url"
+              echo "Closed #$old."
+            done
           fi
