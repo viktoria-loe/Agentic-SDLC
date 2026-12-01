@@ -30,7 +30,16 @@ The two reference repositories hold every file to copy: [viktoria-loe/Agentic-SD
 3. Run `scripts/setup-labels.ps1`, and set the variables `FACTORY_APP_CLIENT_ID`, `REVIEWER_APP_CLIENT_ID` and `REVIEWER_APP_SLUG`. Copy an existing factory Project and link it: `gh project copy <number> --source-owner <owner> --target-owner <owner> --title <repository>`, then `gh project link <new number> --owner <owner> --repo <owner>/<repository>` (gh needs the project scope). The copy keeps the views, their filters, the Status options and the built-in workflows (checked 30 November).
 4. Repository settings: the Actions token read-only by default; Dependabot alerts and security updates, secret scanning and push protection, and CodeQL default setup on.
 5. The `master` ruleset: pull request required with a code owner's review, approval of the most recent push, stale approvals dismissed, conversation resolution, required checks `dependency-review` and `pr-shape`, and a CodeQL rule (high or higher, or an error, blocks); admins may bypass for pull requests.
-6. Check it works: `node scripts/tests/review-publish.test.mjs` passes. Run the skills sync by hand (when the skills are already at `stable`, it runs and opens nothing, which proves nothing about the merge gate). Then file a one-line `risk:low`, `route:agent` ticket, triage it to `status:ready`, and watch it reach a merge with no one touching it: that is the real check. On ai-bids-agentic-sdlc this took 35 minutes, 30 of them the hold.
+6. Check it works. First run `pwsh ./scripts/check-setup.ps1 -Repo <owner>/<repository>`. It only reads, and reports PASS, WARN or FAIL, with the fix for each, on:
+   - registered workflows;
+   - the branch rules and required checks;
+   - secrets, variables and labels;
+   - security settings;
+   - the skills release, and whether each skill loads;
+   - copied factory files against the reference;
+   - the linked Project.
+
+   Nothing may fail. Most of what went wrong on ai-bids-agentic-sdlc looked done and was not; this finds those. `node scripts/tests/review-publish.test.mjs` passes. Run the skills sync by hand (when the skills are already at `stable`, it runs and opens nothing, which proves nothing about the merge gate). Then file a one-line `risk:low`, `route:agent` ticket, triage it to `status:ready`, and watch it reach a merge with no one touching it: that is the real check. On ai-bids-agentic-sdlc this took 35 minutes, 30 of them the hold.
 7. Developers: each one adds the skills to Claude Code once, pinned to `stable`, so they run what the agents run: `claude plugin marketplace add <owner>/agentic-skills#stable`, then `claude plugin install agentic-skills@agentic-skills`. Claude Code does not read `.github/skills/` on its own.
 
 ## Version B: organisation
@@ -86,4 +95,10 @@ The factory works on an empty repository, but agents should not take product tic
 
 Only the shared skills update themselves (the skills sync). Every other factory file in a factory repository is a copy, and it falls behind when the reference changes: ai-bids-agentic-sdlc missed a reviewer fix on the day it was set up. Until a sync for factory files exists, after each change to a factory file in the reference, bring it into every factory repository (and, in an organisation, the template) by pull request; a person merges it.
 
-To find what is behind, compare the committed files (`git ls-tree -r origin/master`) of `.github/` (without `skills/`), `AGENTS.md`, `CLAUDE.md`, `docs/factory/` and `scripts/` with the reference's `master`. Some differences are expected and stay: the owner names from version A step 2, the `README.md` links, the reference-only files, and the trailing blank lines of the registration commit. Copy everything else across. A workflow stays registered when its blank line goes.
+To find what is behind, run `pwsh ./scripts/check-setup.ps1 -Repo <owner>/<repository>`: its "Factory files current" line names each file that is missing or differs from the reference's `master`. It compares `.github/` (without `skills/`), `AGENTS.md`, `CLAUDE.md`, `docs/factory/` and `scripts/`. It leaves out the differences that are expected and stay:
+- the owner names from version A step 2;
+- the `README.md` and setup-guide links;
+- the reference-only files;
+- the trailing blank lines of the registration commit.
+
+Copy each named file across. A workflow stays registered when its blank line goes.

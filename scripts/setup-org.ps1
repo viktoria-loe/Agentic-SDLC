@@ -548,6 +548,7 @@ Write-Host "Done. A person still checks, in the web page:"
 Write-Host " - both Apps are installed on the new repositories (if they are installed on selected repositories only);"
 Write-Host " - the Copilot cloud agent is allowed in them (if the Copilot policy names repositories)."
 if ($Repo) {
+    Write-Host "Then run ./scripts/check-setup.ps1 -Repo $Org/$Repo: nothing may fail."
     Write-Host "Then check it works: gh workflow run skills-sync.yml --repo $Org/$Repo, and watch the merge gate merge"
     Write-Host "the sync pull request after the hold; then file one risk:low, route:agent ticket and watch it merge."
 }
