@@ -119,8 +119,21 @@ $m = Get-Measures @(
     (& $pr $false $false 1.0)                        # a person's own pull request: not counted
 )
 Expect @($m.AgentMerged, $m.Untouched, $m.MedianTicketHours) @(4, 2, 4.0) "agent pull requests, the ones no person touched, and the median hours from ready to merged"
-$m = Get-Measures @((& $pr $true $true 1.0 "pass" 0 0 $true), (& $pr $true $true 1.0 "changes needed"))
-Expect @($m.Untouched, $m.ReviewerMissed) @(1, 1) "a revert the reviewer passed is a miss; merging with changes needed is a person stepping in"
+$m = Get-Measures @((& $pr $true $true 1.0 "pass"), (& $pr $true $true 1.0 "changes needed"))
+Expect $m.Untouched 1 "merging with changes needed is a person stepping in"
+
+# A miss is an agent pull request the reviewer passed that a later pull request reverted, whatever week it merged in.
+Expect (Get-RevertedNumber "Reverts viktoria-loe/Agentic-SDLC#53`n`nBroke the gate.") 53 "GitHub's revert body names the pull request it undoes"
+Expect (Get-RevertedNumber "Fixes the gate.") $null "a pull request that reverts nothing"
+$reverted = @(
+    [pscustomobject]@{ Agent = $true; Final = "pass" }             # the reviewer passed it: a miss
+    [pscustomobject]@{ Agent = $true; Final = "changes needed" }   # a person merged it over the reviewer: not the reviewer's miss
+    [pscustomobject]@{ Agent = $false; Final = "pass" }            # a person's own pull request: not counted
+)
+Expect (Get-Measures @((& $pr $true $true 1.0)) $reverted).ReviewerMissed 1 "reverted agent pull requests the reviewer passed"
+# The revert itself is a person's pull request, passed by the reviewer; it is not a miss.
+$revertPr = [pscustomobject]@{ Agent = $false; MergedByGate = $false; TicketHours = $null; Final = "pass"; Rounds = 1; PersonResolved = 0; WontFix = 0; Revert = $true }
+Expect (Get-Measures @($revertPr) @()).ReviewerMissed 0 "a revert pull request is not itself a miss"
 Write-Host "PASS the measures: hours from ready to merged, agent pull requests no person touched, and reviewer misses"
 
 # --- The digest itself -----------------------------------------------------------------
