@@ -19,16 +19,17 @@
 # workflow_dispatch and workflow_run run master's copy, and the job refuses any
 # other ref.
 #
-# When it runs: whenever the Review, Dependency review or PR shape workflow
-# finishes, so a pull request is judged as soon as its checks and review are
+# When it runs: whenever the Review, Dependency review, PR shape or CodeQL
+# workflow finishes, so a pull request is judged as soon as its checks and review are
 # in; when merge-gate-wake.yml starts it as a hold ends, or five minutes after
-# a run that found only checks still running (CodeQL does not start it); and on
-# the schedule, which GitHub runs hours late here, as a safety net.
+# a run that found only checks still running (CodeQL finishing may not start
+# it, and Copilot's may be held); and on the schedule, a backstop GitHub mostly
+# skips. Evidence for each: docs/factory/github-quirks.md.
 name: Merge gate
 
 on:
   workflow_run:
-    workflows: [ Review, Dependency review, PR shape ]
+    workflows: [ Review, Dependency review, PR shape, CodeQL ]
     types: [ completed ]
   schedule:
     - cron: "*/15 * * * *"
@@ -253,7 +254,7 @@ jobs:
                     ? `Checks are green and its files are exactly the shared skills at \`stable\`. `
                     : 'Checks are green, the review passed and no thread is open. ') +
                   'Add the `hold` label to stop it.\n\n' + holdNotice });
-                // The schedule runs hours late, so ask merge-gate-wake.yml to start the gate as the hold ends.
+                // GitHub skips most scheduled runs, so ask merge-gate-wake.yml to start the gate as the hold ends.
                 wakes.push({ pr: pr.number, seconds: Math.ceil((holdEnds - Date.now()) / 1000) + 60 });
               }
               if (Date.now() < holdEnds) waits.push(`the hold, until ${mergeAfter}`);

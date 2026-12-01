@@ -151,7 +151,8 @@ function Get-RulesetBody([switch]$Organisation) {
 }
 
 function Remove-ReferenceOnlyFiles([string]$Dir) {
-    # The setup guide, the setup scripts and their tests stay in the reference repository: a copy goes stale as soon as the reference changes.
+    # The setup guide, the quirks register, the setup scripts and their tests stay in the reference repository: a copy goes
+    # stale as soon as the reference changes, so the factory README links the reference's.
     foreach ($file in $ReferenceOnlyFiles) {
         $path = Join-Path $Dir $file
         if (Test-Path $path) { Remove-Item -Force $path }
@@ -159,7 +160,11 @@ function Remove-ReferenceOnlyFiles([string]$Dir) {
     $readme = Join-Path $Dir "docs/factory/README.md"
     $text = Get-Content -Raw $readme
     if (-not $text.Contains("](SETUP.md)")) { throw "docs/factory/README.md no longer links SETUP.md; update Remove-ReferenceOnlyFiles." }
-    Set-Content -Path $readme -Value $text.Replace("](SETUP.md)", "](https://github.com/$SourceFactory/blob/master/docs/factory/SETUP.md)") -NoNewline -Encoding utf8NoBOM
+    foreach ($file in $ReferenceOnlyFiles | Where-Object { $_ -like "docs/factory/*" }) {
+        $name = Split-Path -Leaf $file
+        $text = $text.Replace("]($name)", "](https://github.com/$SourceFactory/blob/master/$file)")
+    }
+    Set-Content -Path $readme -Value $text -NoNewline -Encoding utf8NoBOM
 }
 
 function Get-UnregisteredWorkflows([string]$FullName, [string]$Branch = "master") {
