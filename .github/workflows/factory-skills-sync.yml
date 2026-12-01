@@ -36,11 +36,12 @@ jobs:
     env:
       BRANCH: factory/skills-sync
       BASE: ${{ github.event.repository.default_branch }}
-      FACTORY: ${{ job.workflow_repository }}
       GH_TOKEN: ${{ secrets.COPILOT_ASSIGN_TOKEN }}
     steps:
       - name: Name the factory repository
         id: factory
+        env:
+          FACTORY: ${{ job.workflow_repository }} # not available in the job's own env
         run: |
           if [ -z "$FACTORY" ]; then echo "::error::job.workflow_repository is empty"; exit 1; fi
           if [ "$FACTORY" = "$GITHUB_REPOSITORY" ]; then
@@ -82,6 +83,8 @@ jobs:
 
       - name: Copy the skills and open or update the pull request
         if: steps.factory.outputs.source != 'true'
+        env:
+          FACTORY: ${{ job.workflow_repository }}
         run: |
           release=$(git -C .factory-stable rev-parse HEAD)
           previous=$(cat .github/skills/SKILLS_RELEASE 2>/dev/null || true)
