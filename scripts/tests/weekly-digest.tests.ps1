@@ -93,14 +93,44 @@ $agreement = Get-ReviewerAgreement $threads
 Expect @($agreement.ReviewerThreads, $agreement.Overruled) @(3, 2) "the reviewer's threads, and how many people overruled or took over"
 Write-Host "PASS who is a person, closing reasons, CI red on the first push and the reviewer's agreement"
 
+# --- The measures ------------------------------------------------------------------------
+
+$labeled = { param($name, $at) [pscustomobject]@{ createdAt = $at; label = [pscustomobject]@{ name = $name } } }
+$ticket = { param($events) [pscustomobject]@{ timelineItems = [pscustomobject]@{ nodes = @($events) } } }
+# Made ready, sent back to triage, made ready again: the clock runs from the last time it became ready.
+$again = & $ticket @((& $labeled "status:ready" "2026-12-01T08:00:00Z"), (& $labeled "status:triage" "2026-12-01T09:00:00Z"), (& $labeled "status:ready" "2026-12-01T10:00:00Z"))
+Expect (Get-TicketReadyAt @($again)) "2026-12-01T10:00:00Z" "the last time the ticket became ready"
+$other = & $ticket @((& $labeled "status:ready" "2026-12-01T07:00:00Z"))
+Expect (Get-TicketReadyAt @($again, $other)) "2026-12-01T07:00:00Z" "two tickets: the earlier one"
+Expect (Get-TicketReadyAt @((& $ticket @((& $labeled "risk:low" "2026-12-01T07:00:00Z"))))) $null "never made ready"
+Expect (Get-TicketReadyAt @()) $null "no ticket"
+
+Expect (Get-Median @(5, 1, 3)) 3 "the median of three"
+Expect (Get-Median @(4, 1, 3, 2)) 2.5 "the median of four"
+Expect (Get-Median @()) $null "the median of nothing"
+
+$pr = { param($agent, $gate, $hours, $final = "pass", $resolved = 0, $wontFix = 0, $revert = $false)
+    [pscustomobject]@{ Agent = $agent; MergedByGate = $gate; TicketHours = $hours; Final = $final; Rounds = if ($final) { 1 } else { 0 }; PersonResolved = $resolved; WontFix = $wontFix; Revert = $revert } }
+$m = Get-Measures @(
+    (& $pr $true $true 2.0)                          # untouched
+    (& $pr $true $false 6.0)                         # a person merged it
+    (& $pr $true $true 4.0 "pass" 1)                 # a person resolved a thread
+    (& $pr $true $true $null)                        # no ticket: no lead time, still untouched
+    (& $pr $false $false 1.0)                        # a person's own pull request: not counted
+)
+Expect @($m.AgentMerged, $m.Untouched, $m.MedianTicketHours) @(4, 2, 4.0) "agent pull requests, the ones no person touched, and the median hours from ready to merged"
+$m = Get-Measures @((& $pr $true $true 1.0 "pass" 0 0 $true), (& $pr $true $true 1.0 "changes needed"))
+Expect @($m.Untouched, $m.ReviewerMissed) @(1, 1) "a revert the reviewer passed is a miss; merging with changes needed is a person stepping in"
+Write-Host "PASS the measures: hours from ready to merged, agent pull requests no person touched, and reviewer misses"
+
 # --- The digest itself -----------------------------------------------------------------
 
 $week = [pscustomobject]@{
     Repo     = "acme/factory"; From = "2026-11-24"; To = "2026-12-01"
     Merged   = @(
-        [pscustomobject]@{ Number = 74; Title = "Weekly setup check"; Url = "u74"; MergedByGate = $false; Hours = 3.2; Rounds = 2; SentBack = $true; Final = "pass"; Findings = @("scope"); PersonResolved = 0; WontFix = 0; Revert = $false }
-        [pscustomobject]@{ Number = 69; Title = "Sync skills"; Url = "u69"; MergedByGate = $true; Hours = 0.6; Rounds = 0; SentBack = $false; Final = ""; Findings = @(); PersonResolved = 0; WontFix = 0; Revert = $false }
-        [pscustomobject]@{ Number = 12; Title = "Bring in the check"; Url = "u12"; MergedByGate = $false; Hours = 1.0; Rounds = 1; SentBack = $true; Final = "changes needed"; Findings = @("criterion", "criterion"); PersonResolved = 2; WontFix = 0; Revert = $false }
+        [pscustomobject]@{ Number = 74; Title = "Weekly setup check"; Url = "u74"; Agent = $false; TicketHours = $null; MergedByGate = $false; Hours = 3.2; Rounds = 2; SentBack = $true; Final = "pass"; Findings = @("scope"); PersonResolved = 0; WontFix = 0; Revert = $false }
+        [pscustomobject]@{ Number = 69; Title = "Sync skills"; Url = "u69"; Agent = $false; TicketHours = $null; MergedByGate = $true; Hours = 0.6; Rounds = 0; SentBack = $false; Final = ""; Findings = @(); PersonResolved = 0; WontFix = 0; Revert = $false }
+        [pscustomobject]@{ Number = 12; Title = "Bring in the check"; Url = "u12"; Agent = $true; TicketHours = 5.0; MergedByGate = $false; Hours = 1.0; Rounds = 1; SentBack = $true; Final = "changes needed"; Findings = @("criterion", "criterion"); PersonResolved = 2; WontFix = 0; Revert = $false }
     )
     Waiting  = @([pscustomobject]@{ Number = 30; Title = "Old reviewer"; Url = "u30"; Why = "needs-person" })
     Closed   = @([pscustomobject]@{ Number = 48; Title = "Gate notice"; Url = "u48"; ClosedBy = "owner"; Reason = "Folded into #49." })
@@ -121,6 +151,7 @@ foreach ($want in @(
         "Pick at most three changes", "Factory improvement",
         "1 closed without merging", "## Closed without merging", "[#48](u48) Gate notice: closed by owner: Folded into #49.",
         "1 with CI red on the first push", "## CI red on the first push",
+        "## Measures", "Agent pull requests merged: 1. With no person stepping in: 0 of 1 (0%). Hours from ticket ready to merged, median: 5. Reverted after the reviewer passed them: 0.",
         "## The reviewer and people", "People overruled or took over 2 of the reviewer's 5 threads (40%)")) {
     if (-not $md.Contains($want)) { throw "FAIL the digest lacks '$want':`n$md" }
 }
