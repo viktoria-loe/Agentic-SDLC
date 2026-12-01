@@ -160,6 +160,24 @@ try {
 }
 finally { Remove-Item -Recurse -Force $copy, $template }
 
+# --- 3b. A personal project's files (new-project-files.ps1) -------------------
+
+$project = Join-Path ([IO.Path]::GetTempPath()) "setup-org-personal-$(Get-Random)"
+New-Item -ItemType Directory -Path $project | Out-Null
+try {
+    Set-Content -Path (Join-Path $project "README.md") -Value "# my-project`n" -NoNewline
+    & (Join-Path $root "scripts/new-project-files.ps1") -Dest $project 6>$null | Out-Null
+    if ((Get-Content -Raw (Join-Path $project "README.md")) -ne "# my-project`n") { throw "FAIL the project's own README was overwritten" }
+    $review = Get-Content -Raw (Join-Path $project ".github/workflows/review.yml")
+    if ($review -notmatch 'uses: viktoria-loe/Agentic-SDLC/\.github/workflows/factory-review\.yml@stable') { throw "FAIL review.yml does not call the factory at stable" }
+    $files = @(Get-ChildItem -Recurse -File -Force $project | ForEach-Object { [IO.Path]::GetRelativePath($project, $_.FullName) -replace '\\', '/' })
+    if (@($files | Where-Object { $_ -match '^\.github/workflows/factory-|^scripts/|^\.github/skills/' })) { throw "FAIL the project got the factory's own files" }
+    if (-not (Get-Content -Raw (Join-Path $project "docs/factory/README.md")).Contains("(https://github.com/viktoria-loe/Agentic-SDLC/blob/master/docs/factory/SETUP.md)")) { throw "FAIL the factory README does not link the factory's guide" }
+    if (-not (Get-Content -Raw (Join-Path $project ".github/CODEOWNERS")).Contains("@viktoria-loe")) { throw "FAIL CODEOWNERS should keep the owner on a personal account" }
+    Write-Host "PASS personal project: the template's files and callers at stable, its own README kept, no logic or scripts ($($files.Count) files)"
+}
+finally { Remove-Item -Recurse -Force $project }
+
 # --- 4. Workflow registration: live read -------------------------------------
 
 if ($Offline) { Write-Host "SKIP live workflow read (-Offline)" }
