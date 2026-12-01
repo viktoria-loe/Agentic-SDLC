@@ -24,7 +24,11 @@ flowchart LR
 4. **In review** (`status:in-review`). The factory's reviewer reviews every pull request against the ticket. If it needs changes, it opens review threads and Copilot is asked to fix them. After three rounds a person takes over.
 5. **Merge.** The merge gate decides who merges: the factory (**tier 0**) or a person (**tier 1**). Tier 0 is a pull request that closes a `risk:low` ticket (not a spike), with green checks, a passing review, no open thread, at most 400 changed lines, and no factory file (`.github/`, `.claude/`, `AGENTS.md`, `CLAUDE.md`) or path the merge policy reserves for a person. The gate posts a notice and waits 30 minutes, **the hold**, so anyone can add the `hold` label to stop it. Everything else gets `needs-person`, and a person merges it.
 
-A ticket that is stuck goes to `status:blocked` with a note on what it needs. The README's "Needs a person" search lists everything waiting on a person.
+A ticket that is stuck goes to `status:blocked` with a note on what it needs.
+
+## Where people look
+
+Each project has its own **board**, a GitHub Project linked from the README. Its views show the work by stage, and its **Needs a person** view lists every ticket to triage, grill or unblock and every pull request the merge gate handed to a person. The board's Status column (To do, In progress, Done) is kept by GitHub's own automations and the cards show the `status:` labels; the factory itself reads only the labels, so the board can change without breaking anything. Every Monday the weekly digest adds the week's record (below).
 
 ## Labels
 
