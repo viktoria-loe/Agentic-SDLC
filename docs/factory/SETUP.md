@@ -8,6 +8,14 @@ The two reference repositories hold every file to copy: [viktoria-loe/Agentic-SD
 
 **Before you start.** This is how we run today: both repositories public. A private repository on a personal account needs GitHub Pro for the ruleset, and loses dependency review, CodeQL and secret scanning, which are organisation add-ons for private repositories; drop the `dependency-review` check and the code scanning rule. Private repositories also pay for Actions minutes, and the Copilot watcher can wait 150 minutes. The skills repository must be public unless both repositories are private, with the skills repository's Actions access set to the owner's repositories.
 
+**Scripted:** for a new factory repository that reuses an existing skills repository, Apps and Project (as ai-bids-agentic-sdlc did), run [`scripts/setup-personal.ps1`](../../scripts/setup-personal.ps1) from a clone of this repository, first with `-WhatIf`. It does the agent's steps below:
+- It creates the empty repository first.
+- It checks the person steps by looking for the four secrets. If any is missing, it lists exactly what to do, with each `gh secret set` command.
+- It then copies the Project, pushes the files with the owner's names, pushes the registration commit, and sets the labels, variables, settings and ruleset.
+- It ends with `check-setup.ps1`.
+
+A person running it is asked for anything not passed, with a default offered (press Enter to reuse the reference's). An agent passes the values (`-Repo <name>` is the one without a default), is never asked, and gets exit code 2 when the person steps are still to do. Run it again afterwards: it skips what is done. A new skills repository, Apps or tokens are still made by hand, as below.
+
 **Agent, first:** create the two empty repositories (the factory repository with default branch `master`, the skills repository with `main`), so the person has something to install the Apps on. The workflows expect `master`; with another name, change their `refs/heads/master` checks too.
 
 **Person, once (about 30 minutes):**

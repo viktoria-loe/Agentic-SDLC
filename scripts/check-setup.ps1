@@ -117,13 +117,13 @@ function Test-HasStack([string]$AgentsText) {
 function Invoke-GhApi {
     # Calls the REST API through gh and returns the parsed JSON. With -AllowNotFound, a 404 returns $null.
     param([string]$Path, [switch]$AllowNotFound)
-    $errFile = New-TemporaryFile
+    $errFile = New-TemporaryFile -WhatIf:$false
     try {
         $out = & $gh api $Path -H "X-GitHub-Api-Version: 2022-11-28" 2> $errFile.FullName
         $code = $LASTEXITCODE
         $err = Get-Content -Raw $errFile.FullName
     }
-    finally { Remove-Item $errFile.FullName -Force }
+    finally { Remove-Item $errFile.FullName -Force -WhatIf:$false }
     if ($code -ne 0) {
         if ($AllowNotFound -and "$err $out" -match 'HTTP 404|"status":\s*"404"') { return $null }
         throw "gh api $Path failed: $err $out"

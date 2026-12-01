@@ -20,10 +20,15 @@ $ErrorActionPreference = "Stop"
 
 $root = Resolve-Path (Join-Path $PSScriptRoot "../..")
 $scriptPath = Join-Path $root "scripts/setup-org.ps1"
-$tokens = $null; $errors = $null
-$ast = [System.Management.Automation.Language.Parser]::ParseFile($scriptPath, [ref]$tokens, [ref]$errors)
-if ($errors) { throw "FAIL parse errors: $($errors -join '; ')" }
-$functions = $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)
+# The script's own functions and the ones it dot-sources from setup-common.ps1.
+$functions = @()
+foreach ($path in (Join-Path $root "scripts/setup-common.ps1"), $scriptPath) {
+    $tokens = $null; $errors = $null
+    $parsed = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
+    if ($errors) { throw "FAIL parse errors in ${path}: $($errors -join '; ')" }
+    $functions += $parsed.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)
+    if ($path -eq $scriptPath) { $ast = $parsed }
+}
 foreach ($f in $functions) { . ([scriptblock]::Create($f.Extent.Text)) }
 Write-Host "PASS parses, $($functions.Count) functions"
 
@@ -53,7 +58,7 @@ function ConvertTo-SortedJson($o) { Sort-Deep (ConvertTo-Json -InputObject $o -D
 # --- 1. The organisation ruleset ---------------------------------------------
 
 $NoSecurityAddOns = $false
-$body = Get-RulesetBody | ConvertTo-Json -Depth 20 | ConvertFrom-Json -Depth 20
+$body = Get-RulesetBody -Organisation | ConvertTo-Json -Depth 20 | ConvertFrom-Json -Depth 20
 if ($body.conditions.repository_property.include[0].name -ne "factory") { throw "FAIL no factory property condition" }
 if ($Offline) { Write-Host "SKIP ruleset compared with the live repository ruleset (-Offline)" }
 else {
@@ -70,7 +75,7 @@ else {
 }
 
 $NoSecurityAddOns = $true
-$lean = Get-RulesetBody
+$lean = Get-RulesetBody -Organisation
 $checks = @(($lean.rules | Where-Object type -EQ required_status_checks).parameters.required_status_checks.context)
 if ("code_scanning" -in @($lean.rules.type) -or "dependency-review" -in $checks -or $checks -notcontains "pr-shape") { throw "FAIL -NoSecurityAddOns kept a paid check" }
 Write-Host "PASS -NoSecurityAddOns drops CodeQL and dependency review, keeps pr-shape"
