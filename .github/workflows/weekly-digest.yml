@@ -1,0 +1,65 @@
+# Weekly digest: every Monday, after the setup check, writes the week's factory
+# record (scripts/weekly-digest.ps1) into one issue for the gardening review. The
+# gardeners read it, pick one to three changes, file each as a track:factory
+# ticket, and close the issue.
+#
+# Run again in the same week, it updates that week's issue instead of opening
+# another. On a pull request that changes the digest or this workflow, it writes
+# the digest to the run summary and opens no issue.
+name: Weekly digest
+
+on:
+  schedule:
+    - cron: "7 7 * * 1" # Mondays, 07:07 UTC, after the setup check at 06:23
+  workflow_dispatch:
+    inputs:
+      days:
+        description: How many days back the digest reaches
+        default: "7"
+  pull_request:
+    paths:
+      - scripts/weekly-digest.ps1
+      - .github/workflows/weekly-digest.yml
+
+permissions: {}
+
+concurrency:
+  group: weekly-digest
+  cancel-in-progress: false
+
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read       # the script
+      pull-requests: read  # merged pull requests, their reviews and threads
+      actions: read        # the setup check's last run
+      issues: write        # the week's digest issue
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Write the digest
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DAYS: ${{ inputs.days || '7' }}
+        run: |
+          ./scripts/weekly-digest.ps1 -Repo $env:GITHUB_REPOSITORY -Days ([int]$env:DAYS) | Set-Content -Path digest.md -Encoding utf8NoBOM
+          Get-Content digest.md >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Open or update the week's digest issue
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="Factory digest: week to $(date -u +%Y-%m-%d)"
+          printf '%s\n\n<!-- weekly-digest -->\n' "$(cat digest.md)" > body.md
+          issue=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 50 --json number,title \
+            --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+          if [ -n "$issue" ]; then
+            gh issue edit "$issue" --repo "$GITHUB_REPOSITORY" --body-file body.md
+            echo "Updated #$issue."
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file body.md \
+              --label "track:factory" --label "status:triage"
+          fi
