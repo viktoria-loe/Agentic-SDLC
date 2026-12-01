@@ -1,4 +1,4 @@
-// Tests the reviewer's publish step in .github/workflows/review.yml: takes the
+// Tests the reviewer's publish step in .github/workflows/factory-review.yml: takes the
 // github-script out of the YAML, runs it against a mocked GitHub, and checks the
 // review it would post. Run with: node scripts/tests/review-publish.test.mjs
 import fs from 'node:fs';
@@ -12,7 +12,7 @@ const require = createRequire(import.meta.url);
 
 // The script block under "Post the review, resolve fixed threads and update the status".
 function publishScript() {
-  const lines = fs.readFileSync(path.join(root, '.github/workflows/review.yml'), 'utf8').split('\n');
+  const lines = fs.readFileSync(path.join(root, '.github/workflows/factory-review.yml'), 'utf8').split('\n');
   const step = lines.findIndex(l => l.includes('name: Post the review, resolve fixed threads'));
   const start = lines.findIndex((l, i) => i > step && /^\s+script: \|\s*$/.test(l)) + 1;
   const indent = lines[start].match(/^ */)[0].length;

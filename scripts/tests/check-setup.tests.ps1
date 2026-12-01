@@ -39,43 +39,35 @@ if (-not ((Test-SkillFrontmatter "other" $fixed) -match "name")) { throw "FAIL a
 if (-not (Test-SkillFrontmatter "handoff" "# no frontmatter")) { throw "FAIL a missing frontmatter was not caught" }
 Write-Host "PASS skill frontmatter: catches the handoff colon, a wrong name and no frontmatter"
 
-# --- Copied files: what counts as behind the reference ------------------------
+# --- The factory's workflows: callers ------------------------------------------
 
-$expected = ".github/CODEOWNERS", "scripts/setup-labels.ps1"
-$names = "acme/factory", "acme/product", "acme"
-$wf = "name: Mark ready`non: push`n"
-if (-not (Test-SameApartFromExpected ".github/workflows/mark-ready.yml" "$wf`n" $wf $names $expected)) { throw "FAIL a registration blank line counted as a difference" }
-if (-not (Test-SameApartFromExpected ".github/workflows/mark-ready.yml" ($wf -replace "`n", "`r`n") $wf $names $expected)) { throw "FAIL line endings counted as a difference" }
-if (Test-SameApartFromExpected ".github/workflows/mark-ready.yml" "name: Mark ready`non: pull_request`n" $wf $names $expected) { throw "FAIL a real change was missed" }
-$ours = "param(`n    [string]`$Repo = `"acme/product`"`n)`n`$labels = 1`n"
-$theirs = "param(`n    [string]`$Repo = `"acme/factory`"`n)`n`$labels = 1`n"
-if (-not (Test-SameApartFromExpected "scripts/setup-labels.ps1" $ours $theirs $names $expected)) { throw "FAIL an owner-name line in an expected file counted as a difference" }
-if (Test-SameApartFromExpected "scripts/setup-labels.ps1" ($ours -replace "labels = 1", "labels = 2") $theirs $names $expected) { throw "FAIL a real change in an expected file was missed" }
-if (Test-SameApartFromExpected ".github/workflows/review.yml" "uses: acme/x@1`n" "uses: acme/x@2`n" $names $expected) { throw "FAIL an owner-name line outside the expected files was ignored" }
-$readmeOurs = "See [AGENTS.md](../../AGENTS.md). To build the factory, see [SETUP.md](https://github.com/acme/factory/blob/master/docs/factory/SETUP.md).`n"
-$readmeTheirs = "See [AGENTS.md](../../AGENTS.md). To build the factory, see [SETUP.md](SETUP.md).`n"
-if (-not (Test-SameApartFromExpected "docs/factory/README.md" $readmeOurs $readmeTheirs $names (".github/CODEOWNERS", "docs/factory/README.md"))) { throw "FAIL the SETUP.md link in docs/factory/README.md counted as a difference" }
-$quirksOurs = "Evidence: [github-quirks.md](https://github.com/acme/factory/blob/master/docs/factory/github-quirks.md).`n"
-$quirksTheirs = "Evidence: [github-quirks.md](github-quirks.md).`n"
-if (-not (Test-SameApartFromExpected "docs/factory/README.md" $quirksOurs $quirksTheirs $names (".github/CODEOWNERS", "docs/factory/README.md"))) { throw "FAIL the quirks register link in docs/factory/README.md counted as a difference" }
-Write-Host "PASS copied files: blank lines, line endings and owner names in the expected files are allowed; real changes are not"
+$selfCaller = "jobs:`n  gate:`n    uses: ./.github/workflows/factory-merge-gate.yml`n"
+$productCaller = "jobs:`n  gate:`n    uses: acme/factory/.github/workflows/factory-merge-gate.yml@stable`n"
+Assert-Equal (Get-FactoryFromCaller $selfCaller) "self" "the factory repository's own caller"
+$from = Get-FactoryFromCaller $productCaller
+Assert-Equal @($from.Repository, $from.Ref) @("acme/factory", "stable") "a factory repository's caller"
+Assert-Equal (Get-FactoryFromCaller "jobs: {}") $null "a file that calls no factory workflow"
+Assert-Equal (Get-CalledWorkflows $productCaller) @("factory-merge-gate.yml") "the workflow a caller uses"
 
-# --- Where the reference is ----------------------------------------------------
+$wanted = @{ "merge-gate.yml" = $selfCaller; "review.yml" = "    uses: ./.github/workflows/factory-review.yml`n" }
+$good = @{ "merge-gate.yml" = $productCaller; "review.yml" = "    uses: acme/factory/.github/workflows/factory-review.yml@stable`n" }
+Assert-Equal (Test-Callers $wanted $good "acme/factory") @() "callers that match"
+$bad = @{ "merge-gate.yml" = $productCaller.Replace("@stable", "@master"); "review.yml" = $null }
+$problems = Test-Callers $wanted $bad "acme/factory"
+foreach ($want in "merge-gate.yml does not call acme/factory at stable", "review.yml is missing") {
+    if ($want -notin $problems) { throw "FAIL expected '$want': $($problems -join ' | ')" }
+}
+$problems = Test-Callers $wanted @{ "merge-gate.yml" = $productCaller.Replace("factory-merge-gate", "factory-review"); "review.yml" = $good["review.yml"] } "acme/factory"
+if (-not ($problems -match "merge-gate.yml does not call factory-merge-gate.yml")) { throw "FAIL a caller of the wrong workflow was not reported: $($problems -join ' | ')" }
+$problems = Test-Callers $wanted @{ "merge-gate.yml" = $productCaller.Replace("acme/factory", "other/factory"); "review.yml" = $good["review.yml"] } "acme/factory"
+if (-not ($problems -match "does not call acme/factory at stable")) { throw "FAIL a caller of another factory was not reported" }
+Write-Host "PASS callers: the factory is named by merge-gate.yml; a missing caller, the wrong ref, the wrong workflow and another factory are reported"
 
-Assert-Equal (Get-ReferenceFromReadme "To build the factory, see [SETUP.md](SETUP.md).") "self" "the reference's own README"
-Assert-Equal (Get-ReferenceFromReadme "see [SETUP.md](https://github.com/acme/factory/blob/master/docs/factory/SETUP.md).") "acme/factory" "a copy's README"
-Assert-Equal (Get-ReferenceFromReadme "no link here") $null "a README without the link"
-Write-Host "PASS the reference is read from docs/factory/README.md"
-
-# --- Lists read from other files ----------------------------------------------
+# --- Labels --------------------------------------------------------------------
 
 $labelsScript = "`$labels = @(`n    @{ Name = `"route:agent`"; Color = `"1D76DB`" }`n    @{ Name = `"hold`";        Color = `"B60205`" }`n)"
 Assert-Equal (Get-LabelNames $labelsScript) @("route:agent", "hold") "label names"
-$setupOrg = "`$PropertyName = `"factory`"`n`$ReferenceOnlyFiles = `"docs/factory/SETUP.md`", `"scripts/setup-org.ps1`"`n"
-Assert-Equal (Get-ReferenceOnlyFiles $setupOrg) @("docs/factory/SETUP.md", "scripts/setup-org.ps1") "reference-only files"
-$policy = "mode: auto`nskills_repository: acme/agentic-skills  # a comment`n"
-Assert-Equal (Get-PolicyValue $policy "skills_repository") "acme/agentic-skills" "the skills repository"
-Write-Host "PASS labels, reference-only files and the skills repository are read from their own files"
+Write-Host "PASS labels are read from setup-labels.ps1"
 
 # --- Rules and the stack -------------------------------------------------------
 
@@ -97,19 +89,19 @@ Assert-Equal (Get-StatusForError "gh api repos/acme/product/branches/master fail
 Assert-Equal (Get-StatusForError "the security settings need admin access") "SKIP" "settings the token cannot see"
 Write-Host "PASS what the token cannot see is skipped; what is missing still fails"
 
-# --- The skills repository ---------------------------------------------------------
+# --- The factory repository --------------------------------------------------------
 
-$mainRules = @([pscustomobject]@{ type = "pull_request" }, [pscustomobject]@{ type = "required_status_checks"; parameters = [pscustomobject]@{ required_status_checks = @([pscustomobject]@{ context = "check" }) } })
+$masterRules = @([pscustomobject]@{ type = "pull_request" })
 $stableRules = @([pscustomobject]@{ type = "deletion" })
-$workflows = ".github/workflows/check.yml", ".github/workflows/promote.yml", ".github/workflows/sync.yml"
-$manifest = '{ "name": "agentic-skills", "owner": { "name": "x" }, "plugins": [ { "name": "agentic-skills", "source": "./" } ] }'
-Assert-Equal (Test-SkillsRepository $mainRules $stableRules $workflows $manifest) @() "a protected skills repository"
-$problems = Test-SkillsRepository @([pscustomobject]@{ type = "deletion" }) @() @(".github/workflows/check.yml") "not json"
-foreach ($want in "pull request", "check", "stable", "promote.yml", "sync.yml", "marketplace") {
-    if (-not ($problems -match $want)) { throw "FAIL an unprotected skills repository did not report '$want': $($problems -join ' | ')" }
+$workflows = ".github/workflows/promote.yml", ".github/workflows/merge-gate.yml"
+$manifest = '{ "name": "agentic-sdlc", "owner": { "name": "x" }, "plugins": [ { "name": "agentic-sdlc", "source": "./.github" } ] }'
+Assert-Equal (Test-FactoryRepository $masterRules $stableRules $workflows $manifest) @() "a protected factory repository"
+$problems = Test-FactoryRepository @([pscustomobject]@{ type = "deletion" }) @() @(".github/workflows/merge-gate.yml") "not json"
+foreach ($want in "pull request", "stable", "promote.yml", "marketplace") {
+    if (-not ($problems -match $want)) { throw "FAIL an unprotected factory repository did not report '$want': $($problems -join ' | ')" }
 }
-if (-not ((Test-SkillsRepository $mainRules $stableRules $workflows '{ "name": "x", "plugins": [] }') -match "plugin")) { throw "FAIL a marketplace with no plugins was not reported" }
-Write-Host "PASS the skills repository: its rulesets, its three workflows and its marketplace"
+if (-not ((Test-FactoryRepository $masterRules $stableRules $workflows '{ "name": "x", "plugins": [] }') -match "plugin")) { throw "FAIL a marketplace with no plugins was not reported" }
+Write-Host "PASS the factory repository: master and stable protected, Promote to stable registered, its marketplace"
 
 # --- The linked Project ------------------------------------------------------------
 

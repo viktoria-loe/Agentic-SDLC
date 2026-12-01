@@ -6,7 +6,7 @@ Checked on 1 December 2026 against Agentic-SDLC (AS) and ai-bids-agentic-sdlc (A
 
 ## Scheduled runs mostly never happen
 
-**Workaround:** `merge-gate-wake.yml` starts the merge gate when a hold ends; the gate listens to `workflow_run`; `copilot-watch.yml` exists partly because of this. The schedules stay as a harmless backstop, not a safety net.
+**Workaround:** `merge-gate-wake.yml` starts the merge gate when a hold ends; the gate listens to `workflow_run`; `copilot-watch.yml` exists partly because of this. Promote to stable starts every repository's skills sync instead of waiting for its hourly schedule. The schedules stay as a harmless backstop, not a safety net.
 
 **Evidence (strong):** from 26 November to 1 December, AS's `*/15` merge gate ran 14 times out of about 487 (3%), with a median gap of 7.8 hours and a longest of 14.7; mark-ready and the skills sync were the same. AB's ran once in 24 hours. The runs are missing, not late. All 9 merges by the factory App came from dispatched gate runs, 7 of them started by the wake ([AB #4's wake](https://github.com/viktoria-loe/ai-bids-agentic-sdlc/actions/runs/46417919390)). GitHub's [schedule docs](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) say scheduled runs can be delayed and, under load, dropped.
 
@@ -49,6 +49,12 @@ A re-run replays the original event, so a draft-time run replays as `skipped` an
 **Workaround:** after the first push, check `gh workflow list`; if a workflow file is missing from it, push a commit that changes that file (a trailing blank line). `Register-Workflows` in the setup scripts does this, and the setup check reports it.
 
 **Evidence (medium):** on AB, the dispatch-only and scheduled workflows stayed unregistered after the first push, through a later push and a branch, until [PR #2](https://github.com/viktoria-loe/ai-bids-agentic-sdlc/pull/2) changed them; `gh workflow run skills-sync.yml` returned 404 before it. agentic-skills' first push registered all of its workflows, so it does not always happen, and no doc mentions it.
+
+## A pull request's author cannot approve it
+
+**Workaround:** the skills sync opens its pull request with `COPILOT_ASSIGN_TOKEN`, a person's token, not with the factory App, because the factory App approves and merges it. The App only reads the factory repository's skills.
+
+**Evidence (strong):** GitHub [does not let a pull request's author approve it](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/reviewing-changes-in-pull-requests/approving-a-pull-request-with-required-reviews). Opening the sync with the App would start its checks (App events do start workflows), but the merge gate's approval would then fail. Not tried here.
 
 ## Copilot needs a person's token
 

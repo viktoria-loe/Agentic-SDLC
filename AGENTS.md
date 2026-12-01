@@ -29,7 +29,7 @@ These are factory files. Propose a change in an issue instead.
 
 - `AGENTS.md`, `CLAUDE.md`, `.claude/`
 - Everything under `.github/`: workflows, `merge-policy.yml`, `CODEOWNERS`, `dependabot.yml`, the issue and pull request templates, and review instructions
-- `.github/skills/`: synced from the shared skills repository and overwritten on every sync
+- `.github/skills/`: synced from the factory repository and overwritten on every sync (in the factory repository itself, they are the source)
 
 A pull request that touches any of these always goes to a person to merge. If a Copilot pull request changes anything under `.github/`, its checks also wait for a person to approve them.
 
@@ -62,10 +62,10 @@ Build and type errors are always fixed, never skipped or silenced.
 | `.github/ISSUE_TEMPLATE/agent-task.yml` | The ticket form |
 | `.github/pull_request_template.md` | The pull request sections: goals, evidence, handoff |
 | `.github/merge-policy.yml` | What may merge without a person |
-| `.github/workflows/` | The factory: dispatcher, mark-ready, checks, merge gate |
+| `.github/workflows/` | The factory's workflows: each one here calls its logic in the factory repository at `stable` (in the factory repository, the `factory-*.yml` files beside it) |
 | `.github/skills/review-pr/` | The reviewer's rubric |
 | `.github/instructions/` | Review instructions that Copilot tools read |
-| `.github/skills/` | Shared skills, synced; do not edit |
+| `.github/skills/` | The skills, synced from the factory repository; do not edit |
 
 ## Things agents get wrong here
 

@@ -1,91 +1,83 @@
-# Set up the factory from nothing
+# Set up the factory in an organisation
 
-Everything an agent needs to rebuild this factory, as it ran on 30 November 2026. A person does every step marked **Person**, in one sitting; the agent does the rest. Secrets go from the person straight into GitHub, so the agent never sees them.
+What an organisation owner and an agent do to run the factory. A person does every step marked **Person**, in one sitting; the agent does the rest with [`scripts/setup-org.ps1`](../../scripts/setup-org.ps1). Secrets go from the person straight into GitHub, so the agent never sees them.
 
-The two reference repositories hold every file to copy: [viktoria-loe/Agentic-SDLC](https://github.com/viktoria-loe/Agentic-SDLC) (the factory) and [viktoria-loe/agentic-skills](https://github.com/viktoria-loe/agentic-skills) (the shared skills).
+The setup script is a draft that has not yet run against a real organisation, so read what it reports.
 
-## Version A: personal account
+## What you end up with
 
-**Before you start.** This is how we run today: both repositories public. A private repository on a personal account needs GitHub Pro for the ruleset, and loses dependency review, CodeQL and secret scanning, which are organisation add-ons for private repositories; drop the `dependency-review` check and the code scanning rule. Private repositories also pay for Actions minutes, and the Copilot watcher can wait 150 minutes. The skills repository must be public unless both repositories are private, with the skills repository's Actions access set to the owner's repositories.
+- **The factory repository** (`<org>/factory`): the organisation's copy of [viktoria-loe/Agentic-SDLC](https://github.com/viktoria-loe/Agentic-SDLC), with its history. It holds the factory's logic (`.github/workflows/factory-*.yml`), the skills (`.github/skills/`), the scripts and this guide. Its `stable` branch is what every factory repository runs; a person moves it with **Promote to stable**. It also runs the factory on itself, from `master`, so a change is tried here before it is promoted.
+- **The template** (`<org>/factory-template`): what a new factory repository starts with. That is its own settings and documents (`AGENTS.md`, `CODEOWNERS`, the merge policy, the issue and pull request templates), the two required checks (`pr-shape`, `dependency-review`), and one short caller per factory workflow, which calls the factory repository's at `stable`.
+- **Each factory repository:** made from the template. It never copies the factory's logic, so it never falls behind: a promotion reaches every repository at once. Its skills arrive by the skills sync, because the Copilot cloud agent reads them from the repository. Its own settings and documents are its own; they may drift from the template, and that is fine.
+- **Each project's board:** a GitHub Project linked to the repository, where people see what is where and what needs them. Each project has its own; the factory never reads it, because a ticket's stage is its `status:` label. An overview across projects is one more board a person can make; nothing here builds it.
 
-**New factories use version B.** Version A is how this repository and ai-bids-agentic-sdlc were set up, by hand; there is no script for it.
+## Before you start
 
-**Agent, first:** create the two empty repositories (the factory repository with default branch `master`, the skills repository with `main`), so the person has something to install the Apps on. The workflows expect `master`; with another name, change their `refs/heads/master` checks too.
+GitHub Team or Enterprise with Copilot Business. For private repositories, also GitHub Code Security (dependency review, CodeQL) and Secret Protection (secret scanning), or run the script with `-NoSecurityAddOns`, which leaves those checks out. Private repositories pay for Actions minutes; the Copilot watcher can wait 150 minutes and the merge gate's wake up to the hold.
 
-**Person, once (about 30 minutes):**
-
-1. Settings → Emails: keep the email address private, and block command-line pushes that expose it.
-2. A Copilot plan that includes the cloud agent and Copilot CLI, with the cloud agent on for the factory repository.
-3. Two GitHub Apps on the account, webhook off, each installed only on the factory repository. The **factory App** gets contents, pull requests, issues and actions read and write. The **reviewer App** gets contents, pull requests and issues read and write. For each, make a key in the App's settings under Credentials → Key pairs → New key; a `.pem` file downloads. A new key does not turn off the old ones, so a lost key is replaced, not recovered. Reusing the Apps from another factory repository: add the repository to each App's installation instead.
-4. Two fine-grained tokens. The first is for the factory repository, with actions, contents, issues and pull requests read and write: it assigns Copilot, asks it for fixes and opens the skills sync pull request. The second has only the Copilot Requests permission: the reviewer signs in with it. Reusing the first token: add the repository to its repository access, which keeps its value. Regenerating a token turns its old value off at once, so set the new value on every repository that uses it.
-5. Store the four secrets yourself with `gh secret set`: `FACTORY_APP_PRIVATE_KEY`, `REVIEWER_APP_PRIVATE_KEY`, `COPILOT_ASSIGN_TOKEN` and `COPILOT_REVIEW_TOKEN`. In PowerShell, a key goes in with `Get-Content -Raw key.pem | gh secret set FACTORY_APP_PRIVATE_KEY --repo <owner>/<repository>`; for a token, `gh secret set` asks for the value. Give the agent the two Apps' client IDs and the reviewer App's slug; these are not secret.
-6. The Project's auto-add, in the web page: Workflows → Auto-add to project → the factory repository, filter `is:issue,pr is:open`, on. It belongs to a repository, so a copied Project does not have it. The agent makes the rest of the Project by copying an existing factory Project (agent step 3). With none to copy, set it up by hand (the API cannot make views or built-in workflows):
-   - create it and link the factory repository;
-   - set Status to To do, In progress and Done;
-   - a Board view filtered `is:issue -label:"track:factory"`, and a Needs a person view filtered `is:open label:"status:triage","status:needs-grilling","status:blocked","needs-person"`; save each view;
-   - built-in workflows: added or reopened → To do, pull request linked → In progress, closed or merged → Done.
-
-**Agent, then:**
-
-1. Copy the skills repository's files and push them to `main`. If `gh workflow list` misses any file in `.github/workflows/`, push a commit that adds a trailing blank line to each missing one (see step 2); Promote to stable cannot start until it is listed. Run Promote to stable once, which creates `stable`. Then protect both branches with rulesets: `main` takes changes by pull request only, with the `check` job required and no force push or deletion; `stable` is never deleted. A personal account cannot lock `stable` further: Promote pushes with the workflow's own token, which a ruleset cannot name, so only the owner should have write access to the skills repository.
-2. Copy the factory repository's files (`AGENTS.md`, `CLAUDE.md`, `README.md`, `docs/`, `scripts/`, everything under `.github/`) and push them to `master` before the ruleset exists. Leave out the reference-only files (the `$ReferenceOnlyFiles` list in `scripts/setup-org.ps1`: this guide, the setup scripts and their tests), and point the SETUP.md link in `docs/factory/README.md` at the reference repository's copy: a copied guide goes stale as soon as the reference changes (ai-bids-agentic-sdlc's was one change behind within a day). Replace the old owner in `.github/CODEOWNERS`, `.github/merge-policy.yml` (`hold_notify`, `skills_repository`), `.github/workflows/skills-sync.yml`, `scripts/setup-labels.ps1` (its default repository) and the Project link in `README.md`. Then check `gh workflow list`: it should list every file in `.github/workflows/`. If any is missing, push a commit to `master` that adds a trailing blank line to each missing file. Workflows from a repository's first push can come out unregistered, and then the dispatch-only and scheduled ones never run; it happened on ai-bids-agentic-sdlc but not on agentic-skills ([evidence](github-quirks.md#workflows-from-a-repositorys-first-push-may-be-unregistered)).
-3. Run `scripts/setup-labels.ps1`, and set the variables `FACTORY_APP_CLIENT_ID`, `REVIEWER_APP_CLIENT_ID` and `REVIEWER_APP_SLUG`. Copy an existing factory Project and link it: `gh project copy <number> --source-owner <owner> --target-owner <owner> --title <repository>`, then `gh project link <new number> --owner <owner> --repo <owner>/<repository>` (gh needs the project scope). The copy keeps the views, their filters, the Status options and the built-in workflows (checked 30 November).
-4. Repository settings: the Actions token read-only by default; Dependabot alerts and security updates, secret scanning and push protection, and CodeQL default setup on.
-5. The `master` ruleset: pull request required with a code owner's review, approval of the most recent push, stale approvals dismissed, conversation resolution, required checks `dependency-review` and `pr-shape`, and a CodeQL rule (high or higher, or an error, blocks); admins may bypass for pull requests.
-6. Check it works. First run `pwsh ./scripts/check-setup.ps1 -Repo <owner>/<repository>`. It only reads, and reports PASS, WARN or FAIL, with the fix for each, on:
-   - registered workflows;
-   - the branch rules and required checks;
-   - secrets, variables and labels;
-   - security settings;
-   - the skills release, and whether each skill loads;
-   - copied factory files against the reference;
-   - the linked Project.
-
-   Nothing may fail. Most of what went wrong on ai-bids-agentic-sdlc looked done and was not; this finds those. From then on, `.github/workflows/setup-check.yml` runs it every Monday and keeps one issue open while anything fails. It runs with the workflow's own token, which cannot see the secrets, variables or admin settings, so it skips those. At 07:07 on Mondays, `.github/workflows/weekly-digest.yml` writes the week's factory record into one issue for the gardening review: pull requests merged and how the reviewer judged them, what it sent back, where a person stepped in, what waits on a person, reverts and the setup check. The gardeners pick one to three changes from it and close it. `node scripts/tests/review-publish.test.mjs` passes. Run the skills sync by hand (when the skills are already at `stable`, it runs and opens nothing, which proves nothing about the merge gate). Then file a one-line `risk:low`, `route:agent` ticket, triage it to `status:ready`, and watch it reach a merge with no one touching it: that is the real check. On ai-bids-agentic-sdlc this took 35 minutes, 30 of them the hold.
-7. Developers: each one adds the skills to Claude Code once, pinned to `stable`, so they run what the agents run: `claude plugin marketplace add <owner>/agentic-skills#stable`, then `claude plugin install agentic-skills@agentic-skills`. Claude Code does not read `.github/skills/` on its own.
-
-## Version B: organisation
-
-**Before you start.** GitHub Team or Enterprise with Copilot Business. For private repositories, also GitHub Code Security (dependency review, CodeQL) and Secret Protection (secret scanning), or drop those checks as in version A. The skills repository can stay private inside the organisation. Nothing here has been tried in an organisation yet.
-
-**Person (an organisation owner), once:**
+## Person (an organisation owner), once
 
 1. Copilot policies: the cloud agent and Copilot CLI on; fine-grained tokens allowed for the organisation.
 2. A service account: a GitHub user for the factory, a member with write access to the factory repositories and a Copilot seat. Its tokens replace a developer's, so no developer is the author of Copilot's pull requests, and any developer can approve them.
-3. The same two Apps, owned by the organisation and installed on the factory repositories (or all of them).
-4. The service account's two fine-grained tokens, with the organisation as resource owner, permissions as in version A.
-5. Organisation secrets and variables, set by the owner and shared with the factory repositories: the same four secrets and three variables.
+3. Two GitHub Apps owned by the organisation, webhook off, installed on all repositories or on the factory repository and every factory repository. The **factory App** gets contents, pull requests, issues and actions read and write; it marks Copilot's drafts ready, merges tier 0, and reads the factory repository from the others. The **reviewer App** gets contents, pull requests and issues read and write. For each, make a key under Credentials → Key pairs → New key; a `.pem` file downloads. A new key does not turn off the old ones, so a lost key is replaced, not recovered.
+4. The service account's two fine-grained tokens, with the organisation as resource owner. The first, for the factory repositories, has actions, contents, issues and pull requests read and write: it assigns Copilot, asks it for fixes and opens the skills sync pull request. The second has only the Copilot Requests permission: the reviewer signs in with it. Regenerating a token turns its old value off at once.
+5. Organisation secrets, shared with the factory repository and every factory repository: `FACTORY_APP_PRIVATE_KEY`, `REVIEWER_APP_PRIVATE_KEY`, `COPILOT_ASSIGN_TOKEN` and `COPILOT_REVIEW_TOKEN`. A key goes in with `Get-Content -Raw key.pem | gh secret set FACTORY_APP_PRIVATE_KEY --org <org> --visibility selected --repos <names>`; for a token, `gh secret set` asks for the value. Organisation variables, shared the same way: `FACTORY_APP_CLIENT_ID`, `REVIEWER_APP_CLIENT_ID` and `REVIEWER_APP_SLUG`.
 6. A team for `CODEOWNERS` and `hold_notify`, for example `factory-owners`.
-7. The organisation's Project auto-add, as in version A; the agent copies the Project itself with `gh project copy`.
-8. Claude Code's managed settings (the claude.ai admin console, MDM or `managed-settings.json`): the skills repository as a known marketplace pinned to `stable`, with its plugin enabled, so every developer runs the skills the agents run. The JSON is in the skills repository's README. The repository is private, so Claude Code fetches it with each developer's own git credentials, and each needs read access.
+   A **first board** for the agent to copy: a GitHub Project with Status set to To do, In progress and Done; a Board view filtered `is:issue -label:"track:factory"` and a Needs a person view filtered `is:open label:"status:triage","status:needs-grilling","status:blocked","needs-person"`; and the built-in workflows added or reopened → To do, pull request linked → In progress, closed or merged → Done. The API cannot make views or built-in workflows, so this one is made in the web page; later boards are copies.
+7. Claude Code's managed settings (the claude.ai admin console, MDM or `managed-settings.json`), so every developer runs the skills the agents run:
 
-**After the script's first run** (it creates the skills repository), once more:
+   ```json
+   {
+     "extraKnownMarketplaces": {
+       "agentic-sdlc": { "source": { "source": "github", "repo": "<org>/factory", "ref": "stable" }, "autoUpdate": true }
+     },
+     "enabledPlugins": { "agentic-sdlc@agentic-sdlc": true }
+   }
+   ```
 
-9. A **promote App**, owned by the organisation, with contents read and write, installed on the skills repository alone. Set its client ID as that repository's variable `PROMOTE_APP_CLIENT_ID` and a key as its secret `PROMOTE_APP_PRIVATE_KEY`, then run the script again with `-PromoteAppId <the App's ID>`. It locks `stable` so only that App can move it, and Promote to stable pushes as the App. This is what a personal account cannot do.
+   The repository is private, so Claude Code fetches it with each developer's own git credentials, and each needs read access.
 
-**Agent (signed in as an owner), then:** run [`scripts/setup-org.ps1`](../../scripts/setup-org.ps1), first with `-WhatIf`. It checks the team, secrets and variables from the person's steps, then does steps 1 to 4 below, skipping any already done; `-Repo <name>` adds one factory repository, `-NoSecurityAddOns` leaves out the paid checks, and `-PromoteAppId` locks `stable` (person step 9). It is a draft that has not been run against a real organisation, so read what it reports. By hand, it is:
+## Agent (signed in as an owner)
 
-1. A custom property `factory` (true or false) on the organisation, and an organisation ruleset on each default branch where `factory` is true, with the rules from version A.
-2. The skills repository, private, with its Actions access set to repositories in the organisation; push `main`, push the commit that registers its workflows, and promote to `stable`. Then its rulesets: `main` as in version A step 1, and `stable` kept from deletion, or, with the promote App set up, locked so only that App may update, force-push or delete it.
-3. A `factory-template` repository holding the factory files, without this guide, the setup script or its tests (its README links to the reference copy), with the team in `CODEOWNERS` and `hold_notify`, and the organisation's skills repository in `merge-policy.yml` and `skills-sync.yml`.
-4. Each new factory repository: create it from the template; check `gh workflow list`, and if any workflow is missing, push a commit to `master` that adds a trailing blank line to each missing one (a repository made from a template gets its workflows in its first commit; see version A, step 2); only then set `factory` to true, because the ruleset blocks pushes to `master`. Run the label script, and turn on the security settings (or apply an organisation security configuration).
-5. Check it works, as in version A.
+Run `./scripts/setup-org.ps1 -Org <org> -Team <team> -WhatIf` from a clone of the reference, read what it would do, then run it without `-WhatIf`. It checks the person steps it can see (the team, secrets and variables) and stops with a list if any is missing. Then, skipping anything already done:
 
-Run `pwsh ./scripts/tests/setup-org.tests.ps1` in this repository after changing the script; `-Offline` skips its two live read-only checks.
+1. A custom property `factory` (true or false) on the organisation, and an organisation ruleset on every default branch where it is true: pull requests with a code owner's review and the last push approved, stale approvals dismissed, conversations resolved, `pr-shape` and `dependency-review` required, and a CodeQL rule. Admins may bypass for pull requests.
+2. The factory repository: the reference's `master` with its history and the team written in, its Actions shared with the organisation, `factory` set to true, its workflows registered, and **Promote to stable** run once, which creates `stable`. `stable` is kept from deletion.
+3. The template, from the factory repository's files (`Get-TemplateFiles` in the script), with its callers pointed at the factory repository's `stable` and the team written in.
+4. With `-Repo <name>`: a factory repository from the template, its workflows registered, `factory` set to true, the labels, the security settings, and access to the organisation's secrets and variables.
+   With `-CopyProjectFrom <org>/<number>` (the first board), the repository also gets its own board: a copy, titled with its name and linked to it. A person then turns on its **auto-add** in the web page (Workflows → Auto-add to project → the repository, filter `is:issue,pr is:open`), the one part a copy does not keep.
 
-The script does step 4's registration commit itself: it compares the files in `.github/workflows/` with the workflows GitHub lists, touches only the missing ones, and waits up to two minutes for them to appear. If `factory` is already true, it warns instead, and the commit goes in by pull request. Whether a template-created repository really lacks its workflows is still to be seen in an organisation; when nothing is missing, the script pushes nothing.
+Then, **person, once more:** a **promote App**, owned by the organisation, with contents read and write, installed on the factory repository alone. Set its client ID as that repository's variable `PROMOTE_APP_CLIENT_ID` and a key as its secret `PROMOTE_APP_PRIVATE_KEY`, and the agent runs the script again with `-PromoteAppId <the App's ID>`. Only that App can then move `stable`, and Promote to stable pushes as it.
 
-Still to test in an organisation: the reviewer signing in with `GITHUB_TOKEN` and `copilot-requests: write` instead of a token, and whether one service account's Copilot seat covers all factory repositories.
+## Check it works
+
+1. `pwsh ./scripts/check-setup.ps1 -Repo <org>/<repository>`, for the factory repository and each factory repository. It only reads, and reports PASS, WARN, SKIP or FAIL, with the fix for each: registered workflows; branch rules and required checks; secrets, variables and labels; security settings; a caller for every factory workflow, at `stable`; the skills release; the factory repository's own protection; and a linked board. Nothing may fail. Most of what went wrong on ai-bids-agentic-sdlc looked done and was not; this finds those. `setup-check.yml` runs it every Monday and keeps one issue open while anything fails.
+2. Run the skills sync by hand: `gh workflow run skills-sync.yml --repo <org>/<repository>`. It opens a pull request with the skills, and the merge gate merges it after the hold.
+3. File a one-line `risk:low`, `route:agent` ticket, triage it to `status:ready`, and watch it reach a merge with no one touching it. That is the real check. On ai-bids-agentic-sdlc it took 35 minutes, 30 of them the hold.
+
+The setup does not check, because no API shows them: that both Apps are installed on the new repositories, and that the Copilot cloud agent is allowed in them.
+
+If `gh workflow list` misses a workflow file, push a commit that adds a trailing blank line to it, before `factory` is true (the ruleset then blocks pushes to `master`). The script does this itself. Workflows from a repository's first push can come out unregistered ([evidence](github-quirks.md#workflows-from-a-repositorys-first-push-may-be-unregistered)).
+
+## Change the factory
+
+A change to the factory is a pull request to the factory repository, which a person merges: everything under `.github/` needs a person. It runs on the factory repository itself from `master` at once. To release it to every factory repository, a person runs **Promote to stable** (`gh workflow run promote.yml --repo <org>/factory`), optionally with a commit; to roll back, promote an earlier commit with `allow-rollback`. Promote also starts the skills sync in every repository the factory App is installed on, because GitHub runs few scheduled syncs ([evidence](github-quirks.md#scheduled-runs-mostly-never-happen)).
+
+A change to a factory repository's own settings or documents (its `AGENTS.md`, the merge policy, a caller's schedule) is a pull request there.
+
+`pwsh ./scripts/tests/setup-org.tests.ps1`, `check-setup.tests.ps1` and the `node` tests in `scripts/tests/` run on every pull request to the factory repository that changes a script, a workflow or a skill (`tests.yml`).
+
+Still to test in an organisation: the whole script; a private factory repository's workflows called from another private repository; the reviewer signing in with `GITHUB_TOKEN` and `copilot-requests: write` instead of a token; and whether one service account's Copilot seat covers all factory repositories.
 
 ## After setup: start the project
 
-The factory works on an empty repository, but agents should not take product tickets until the steps below are done. All of them are `route:human`: a person works them with Claude Code, using the `start-project` skill (in `.github/skills/` once the skills sync has run). It finds the step the repository has reached and runs that one, so it can be picked up again days later.
+The factory works on an empty repository, but agents should not take product tickets until the steps below are done. All of them are `route:human`: a person works them with Claude Code, using the `start-project` skill. It finds the step the repository has reached and runs that one, so it can be picked up again days later.
 
 1. **Scoping call, before any grilling.** About an hour with a sponsor, the person who owns today's process, a content or subject expert, a security or data owner, and the factory owner. Walk through the last real piece of the work from start to finish, then settle: the problem and who has it; the first users and the task each does today; where the content and data live and what may not leave; the constraints (tools it must fit, where it may run, budget, dates); what a first version does and does not do; and one measure of success with today's number. Notes go in a table of topic, answer, open question and owner. A project name alone gives the grilling nothing to test (found 30 November on ai-bids-agentic-sdlc).
 2. **Grill the brief** from the call notes: the problem, who it is for, what "working" means, what is out of scope, the constraints. Save it as `docs/plans/0001-product-brief.md` by pull request. It makes no tickets.
 3. **Record the architecture decisions** in `docs/architecture/`, one per decision, starting with the stack. A question nobody can answer yet becomes a `type:spike` ticket.
 4. **Make the repository say what "working" means:**
-   - a workflow that builds the project and runs its tests on every pull request, with its job a required check in the `master` ruleset beside `dependency-review` and `pr-shape` (in an organisation, in a repository ruleset of its own: the organisation ruleset also covers repositories with no tests yet, and a required check that never runs blocks every merge);
+   - a workflow that builds the project and runs its tests on every pull request, with its job a required check in a repository ruleset of its own (the organisation ruleset also covers repositories with no tests yet, and a required check that never runs blocks every merge);
    - the install, build, lint, test and run commands in `AGENTS.md`;
    - `copilot-setup-steps.yml` with the same install steps.
 
@@ -93,14 +85,6 @@ The factory works on an empty repository, but agents should not take product tic
 5. **Walking skeleton:** an app that builds, runs and passes one test, with that CI job green.
 6. **First feature:** grill it into a feature issue and tickets with acceptance criteria, files in scope and a risk tier, then triage them to `status:ready`. Grill one or two features ahead of the agents, not all at once.
 
-## Keep a factory repository current
+## The reference repository
 
-Only the shared skills update themselves (the skills sync). Every other factory file in a factory repository is a copy, and it falls behind when the reference changes: ai-bids-agentic-sdlc missed a reviewer fix on the day it was set up. Until a sync for factory files exists, after each change to a factory file in the reference, bring it into every factory repository (and, in an organisation, the template) by pull request; a person merges it.
-
-To find what is behind, run `pwsh ./scripts/check-setup.ps1 -Repo <owner>/<repository>`: its "Factory files current" line names each file that is missing or differs from the reference's `master`. It compares `.github/` (without `skills/`), `AGENTS.md`, `CLAUDE.md`, `docs/factory/` and `scripts/`. It leaves out the differences that are expected and stay:
-- the owner names from version A step 2;
-- the `README.md` and setup-guide links;
-- the reference-only files;
-- the trailing blank lines of the registration commit.
-
-Copy each named file across. A workflow stays registered when its blank line goes.
+[viktoria-loe/Agentic-SDLC](https://github.com/viktoria-loe/Agentic-SDLC) is set up the same way on a personal account, by hand: public, so the ruleset and the security features are free; its own ruleset on `master` instead of an organisation one; and no promote App, because a personal account's ruleset cannot name the workflow's own token, so `stable` is only kept from deletion and only the owner has write access. Each has its own board, [Project 1](https://github.com/users/viktoria-loe/projects/1) and [Project 2](https://github.com/users/viktoria-loe/projects/2). Developers add its skills to Claude Code once: `claude plugin marketplace add viktoria-loe/Agentic-SDLC#stable`, then `claude plugin install agentic-sdlc@agentic-sdlc`. [ai-bids-agentic-sdlc](https://github.com/viktoria-loe/ai-bids-agentic-sdlc) was set up from it on 30 November as a full copy, before the factory moved to one central repository; it keeps its copy and may drift.

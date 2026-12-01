@@ -1,0 +1,110 @@
+# Moves stable to a commit on master, after checking its skills. Running this is
+# the person's approval: stable is what every factory repository runs. Their
+# workflows call this repository's at stable, so they take effect at once; their
+# skills arrive by the skills sync, which this starts in each of them, because
+# GitHub runs few of its scheduled runs (docs/factory/github-quirks.md).
+#
+# By default stable only moves forward. To roll back, promote an earlier commit
+# with allow-rollback.
+name: Promote to stable
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: "The commit on master to release; empty means the newest"
+        required: false
+      allow-rollback:
+        description: Allow moving stable back to an older commit
+        type: boolean
+        default: false
+
+permissions:
+  contents: write # move the stable branch
+
+concurrency:
+  group: promote
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    steps:
+      # In an organisation, a ruleset lets only the promote App move stable, so the
+      # push goes out as that App. Without one (a personal account), the workflow's
+      # own token pushes.
+      - name: Get the promote App's token
+        id: app
+        if: vars.PROMOTE_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.PROMOTE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PROMOTE_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - uses: actions/checkout@v7
+        with:
+          ref: master
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token || github.token }}
+
+      - name: Find the commit and check it is on master
+        id: target
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          sha=$(git rev-parse --verify "${COMMIT:-HEAD}^{commit}")
+          git merge-base --is-ancestor "$sha" origin/master || { echo "::error::$sha is not on master"; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Check the skills at that commit
+        env:
+          SHA: ${{ steps.target.outputs.sha }}
+        run: |
+          git checkout --quiet "$SHA"
+          node scripts/check-skills.js
+
+      - name: Move stable
+        env:
+          SHA: ${{ steps.target.outputs.sha }}
+          ROLLBACK: ${{ inputs.allow-rollback }}
+        run: |
+          if git rev-parse --verify --quiet origin/stable > /dev/null; then
+            if git merge-base --is-ancestor origin/stable "$SHA"; then
+              echo "Moving stable forward to $SHA"
+            elif [ "$ROLLBACK" = "true" ]; then
+              echo "Rolling stable back to $SHA"
+            else
+              echo "::error::$SHA is not ahead of stable; set allow-rollback to move it back"
+              exit 1
+            fi
+          fi
+          git push --force origin "$SHA:refs/heads/stable"
+          echo "stable is now $SHA" >> "$GITHUB_STEP_SUMMARY"
+
+      # Every repository the factory App is installed on, except this one, gets its
+      # skills sync started. One that has no skills sync is skipped.
+      - name: Get the factory App's token
+        id: factory
+        if: vars.FACTORY_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.FACTORY_APP_CLIENT_ID }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-actions: write
+
+      - name: Start the skills sync in each factory repository
+        if: steps.factory.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ steps.factory.outputs.token }}
+        run: |
+          for repo in $(gh api --paginate installation/repositories --jq '.repositories[].full_name'); do
+            [ "$repo" = "$GITHUB_REPOSITORY" ] && continue
+            if gh workflow run skills-sync.yml --repo "$repo" --ref master 2>/dev/null; then
+              echo "Started the skills sync in $repo"
+            else
+              echo "No skills sync to start in $repo"
+            fi
+          done

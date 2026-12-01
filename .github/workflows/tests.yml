@@ -1,0 +1,45 @@
+# Runs the factory's own tests on each pull request to master that changes a
+# script, a workflow or a skill. Only in the factory repository: factory
+# repositories have no scripts. It runs the pull request's code, so it gets no
+# secrets and only reads.
+name: Factory tests
+
+on:
+  pull_request:
+    branches: [ master ]
+    paths:
+      - scripts/**
+      - .github/workflows/**
+      - .github/skills/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Skills
+        run: node scripts/check-skills.js
+
+      - name: Node tests
+        run: |
+          for t in scripts/tests/*.test.mjs; do echo "::group::$t"; node "$t"; echo "::endgroup::"; done
+
+      - name: PowerShell tests
+        shell: pwsh
+        run: |
+          foreach ($t in Get-ChildItem scripts/tests/*.tests.ps1) {
+            "::group::$($t.Name)"
+            # -Offline skips the live checks, which need a person's gh sign-in.
+            if ((Get-Content -Raw $t) -match '\[switch\]\$Offline') { & $t.FullName -Offline } else { & $t.FullName }
+            "::endgroup::"
+          }

@@ -1,0 +1,119 @@
+# Setup check: every Monday, runs scripts/check-setup.ps1 on this repository and
+# keeps one issue open while anything fails, so drift from the reference repository
+# or the shared skills is seen without anyone remembering to look (both drifts on
+# ai-bids-agentic-sdlc in its first week were found by hand).
+#
+# It uses the workflow's own token, which cannot list secrets or variables or read
+# the admin settings; the check skips those and says so. They change only when a
+# person changes them; run the check yourself to see them.
+#
+# Its tests run on pull requests in the factory repository (tests.yml).
+#
+# Reusable: setup-check.yml calls it, here and in every factory repository. The
+# check script comes from the factory repository this file comes from
+# (job.workflow_repository), at the same commit; the factory App reads it,
+# because that repository may be private.
+name: Setup check (factory)
+
+on:
+  workflow_call:
+    inputs:
+      FACTORY_APP_CLIENT_ID:
+        type: string
+        required: true
+    secrets:
+      FACTORY_APP_PRIVATE_KEY:
+        required: true
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read        # the check script, the repository's files and its branch rules
+      actions: read         # which workflows are registered
+      issues: write         # the one setup check issue
+      security-events: read # CodeQL's default setup
+    steps:
+      - name: Name the factory repository
+        id: factory
+        env:
+          FACTORY: ${{ job.workflow_repository }}
+        run: |
+          if [ -z "$FACTORY" ]; then echo "::error::job.workflow_repository is empty"; exit 1; fi
+          echo "owner=${FACTORY%%/*}" >> "$GITHUB_OUTPUT"
+          echo "name=${FACTORY#*/}" >> "$GITHUB_OUTPUT"
+
+      - name: Get a token to read the factory repository
+        id: factory-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ inputs.FACTORY_APP_CLIENT_ID }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          owner: ${{ steps.factory.outputs.owner }}
+          repositories: ${{ steps.factory.outputs.name }}
+          permission-contents: read
+          permission-actions: read # which of its workflows are registered
+
+      - name: Check out the factory's scripts
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          token: ${{ steps.factory-token.outputs.token }}
+          path: .factory
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - name: Run the setup check
+        id: check
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FACTORY_GH_TOKEN: ${{ steps.factory-token.outputs.token }} # the factory repository may be private
+        run: |
+          ./.factory/scripts/check-setup.ps1 -Repo $env:GITHUB_REPOSITORY *>&1 | Tee-Object -FilePath report.txt
+          $failed = [int]($LASTEXITCODE -ne 0)
+          "failed=$failed" >> $env:GITHUB_OUTPUT
+          "### Setup check`n``````" >> $env:GITHUB_STEP_SUMMARY
+          Get-Content report.txt >> $env:GITHUB_STEP_SUMMARY
+          "``````" >> $env:GITHUB_STEP_SUMMARY
+          exit 0
+
+      - name: Open, update or close the setup check issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FAILED: ${{ steps.check.outputs.failed }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          marker='<!-- setup-check -->'
+          issue=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 100 --json number,body \
+            --jq "map(select(.body | contains(\"$marker\"))) | .[0].number // empty")
+
+          if [ "$FAILED" = "1" ]; then
+            failures=$(grep -c '^FAIL' report.txt || true)
+            {
+              echo "The weekly setup check found $failures problem(s) on $(date -u +%Y-%m-%d). Fix each FAIL as it says, then run \`gh workflow run setup-check.yml --repo $GITHUB_REPOSITORY\`: this issue closes when the check passes."
+              echo
+              echo '```'
+              cat report.txt
+              echo '```'
+              echo
+              echo "From [this run]($RUN). Opened by the setup check (\`.github/workflows/setup-check.yml\`)."
+              echo
+              echo "$marker"
+            } > body.md
+            if [ -n "$issue" ]; then
+              gh issue edit "$issue" --repo "$GITHUB_REPOSITORY" --title "Setup check: $failures problem(s)" --body-file body.md
+              echo "Updated #$issue."
+            else
+              gh issue create --repo "$GITHUB_REPOSITORY" --title "Setup check: $failures problem(s)" --body-file body.md \
+                --label "status:triage" --label "track:factory" --label "origin:agent"
+            fi
+          elif [ -n "$issue" ]; then
+            gh issue close "$issue" --repo "$GITHUB_REPOSITORY" --comment "The setup check passes again: [run]($RUN)."
+            echo "Closed #$issue."
+          else
+            echo "Nothing failed; no issue to open or close."
+          fi

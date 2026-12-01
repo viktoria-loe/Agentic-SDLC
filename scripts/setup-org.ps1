@@ -10,7 +10,7 @@ DRAFT, 30 November 2026: not yet run against a real organisation. Run it with
 .DESCRIPTION
 An organisation owner first does the person steps in SETUP.md: Copilot
 policies, the service account, the two Apps, the tokens, the organisation
-secrets and variables, the team and the Project. This script checks for what
+secrets and variables and the team. This script checks for what
 it can see of those (the team, secrets and variables) and stops, listing
 what is missing.
 
@@ -19,17 +19,20 @@ Then it does each step below, skipping any that is already done:
   1. The custom property `factory` (true or false) on the organisation.
   2. An organisation ruleset on the default branch of every repository where
      `factory` is true: the same rules as the reference repository's ruleset.
-  3. The skills repository, private, copied from the reference skills
-     repository's main branch, shared with the organisation's workflows, its
-     workflows registered, and promoted to stable. Then its rulesets: main by
-     pull request with the skill check; stable kept from deletion, or, with
-     -PromoteAppId, locked so only the promote App can move it.
-  4. The factory-template repository, copied from the reference factory with
-     the organisation's team and skills repository written in, marked as a
-     template.
+  3. The factory repository, private: a copy of the reference with its
+     history, the organisation's team written in, shared with the
+     organisation's workflows, its workflows registered, `factory` set to true
+     (it runs its own factory), and promoted to stable. Every factory repository
+     calls its workflows at stable and syncs its skills from it. stable is kept
+     from deletion or, with -PromoteAppId, locked so only the promote App moves it.
+  4. The factory-template repository: the factory repository's template files
+     (Get-TemplateFiles), its workflows as callers of the factory repository's at
+     stable, and the team written in; marked as a template.
   5. With -Repo: a new factory repository from the template, with a commit
-     that registers its workflows, then `factory` set to true, the labels, the security settings, access to the
-     organisation's secrets and variables, and a link to the Project.
+     that registers its workflows, then `factory` set to true, the labels, the security settings, and access to the
+     organisation's secrets and variables.
+     With -CopyProjectFrom, it also gets its own board: a copy of that Project,
+     titled with the repository's name and linked to it.
 
 With -WhatIf it reads everything and changes nothing.
 
@@ -39,7 +42,7 @@ Its tests are in scripts/tests/setup-org.tests.ps1.
 ./scripts/setup-org.ps1 -Org phoenix -Team factory-owners -WhatIf
 
 .EXAMPLE
-./scripts/setup-org.ps1 -Org phoenix -Team factory-owners -Repo first-product -ProjectNumber 3
+./scripts/setup-org.ps1 -Org phoenix -Team factory-owners -Repo first-product
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
@@ -47,21 +50,22 @@ param(
     [Parameter(Mandatory)] [string]$Org,
     # The team that owns the factory files and is told when a hold starts.
     [string]$Team = "factory-owners",
-    [string]$SkillsRepo = "agentic-skills",
+    # The organisation's factory repository: every factory repository calls its workflows and syncs its skills.
+    [string]$FactoryRepo = "factory",
     [string]$TemplateRepo = "factory-template",
     # A new factory repository to create from the template. Leave it out to set up the organisation only.
     [string]$Repo,
-    # The organisation's Project to link the new repository to.
-    [int]$ProjectNumber,
     # Where the files come from.
     [string]$SourceFactory = "viktoria-loe/Agentic-SDLC",
-    [string]$SourceSkills = "viktoria-loe/agentic-skills",
     # Private repositories without GitHub Code Security and Secret Protection: leave out
     # dependency review, CodeQL and secret scanning, which those add-ons pay for.
     [switch]$NoSecurityAddOns,
-    # The App ID of the organisation's promote App, the only thing allowed to move the skills
+    # The App ID of the organisation's promote App, the only thing allowed to move the factory
     # repository's stable branch. Leave it out on the first run: stable is then only kept from deletion.
-    [int]$PromoteAppId
+    [int]$PromoteAppId,
+    # A board to copy for each new project repository, as owner/number (for example phoenix/1). Each project gets
+    # its own board; without this, a person makes one by hand (SETUP.md).
+    [string]$CopyProjectFrom
 )
 
 $ErrorActionPreference = "Stop"
@@ -75,10 +79,7 @@ $RulesetName = "factory default branch"
 $Secrets = "FACTORY_APP_PRIVATE_KEY", "REVIEWER_APP_PRIVATE_KEY", "COPILOT_ASSIGN_TOKEN", "COPILOT_REVIEW_TOKEN"
 $Variables = "FACTORY_APP_CLIENT_ID", "REVIEWER_APP_CLIENT_ID", "REVIEWER_APP_SLUG"
 $GitHubActionsAppId = 15368   # the GitHub Actions integration, which reports the required checks
-# Files that stay in the reference repository: copies would go stale, or test a script the copy lacks.
-$ReferenceOnlyFiles = "docs/factory/SETUP.md", "docs/factory/github-quirks.md", "scripts/setup-org.ps1", "scripts/setup-common.ps1", "scripts/tests/setup-org.tests.ps1"
-$SkillsMainRuleset = "main: pull requests with the skill check"
-$SkillsStableRuleset = "stable: only Promote to stable moves it"
+$StableRuleset = "stable: only Promote to stable moves it"
 
 # --- Helpers ---------------------------------------------------------------
 # gh, git, the default-branch ruleset and workflow registration, kept apart from this script.
@@ -138,72 +139,42 @@ function Set-OrgRuleset {
     }
 }
 
-# --- 3. The skills repository ----------------------------------------------
+# --- 3. The factory repository ---------------------------------------------
 
-function New-SkillsRepo {
-    $full = "$Org/$SkillsRepo"
-    if (Invoke-GhApi "repos/$full" -AllowNotFound) { Write-Host "$full exists; leaving it as it is."; return }
-    if (-not $Cmdlet.ShouldProcess($full, "create it private, copy $SourceSkills main into it, and promote to stable")) { return }
+function New-CentralRepo {
+    # The organisation's own copy of the reference, with its history: every factory repository calls its
+    # workflows at stable and syncs its skills from it, and it runs its own factory from master.
+    $full = "$Org/$FactoryRepo"
+    if (Invoke-GhApi "repos/$full" -AllowNotFound) { Write-Host "$full exists; leaving it as it is (change it by pull request)."; return }
+    if (-not $Cmdlet.ShouldProcess($full, "create it private from $SourceFactory master, with $Org's team, and promote to stable")) { return }
 
-    Invoke-Gh @("repo", "create", $full, "--private", "--description", "Shared agent skills for the factory") | Out-Null
-    $work = New-WorkFolder $SkillsRepo
-    Invoke-Gh @("repo", "clone", $SourceSkills, $work, "--", "--branch", "main", "--single-branch") | Out-Null
-    Invoke-Git @("-C", $work, "push", "https://github.com/$full.git", "main:main")
+    Invoke-Gh @("repo", "create", $full, "--private", "--description", "The factory: workflows, skills and setup for every factory repository") | Out-Null
+    $work = New-WorkFolder $FactoryRepo
+    Invoke-Gh @("repo", "clone", $SourceFactory, $work, "--", "--branch", "master", "--single-branch") | Out-Null
+    Edit-OwnerNames $work
+    Invoke-Git @("-C", $work, "commit", "-q", "-am", "Name $Org's team as the factory's owners")
+    Invoke-Git @("-C", $work, "push", "https://github.com/$full.git", "master:master")
 
-    # Let the factory repositories' skills-sync call the reusable sync workflow in this private repository.
+    # Let the organisation's factory repositories call its workflows.
     Invoke-GhApi "repos/$full/actions/permissions/access" -Method PUT -Body @{ access_level = "organization" } | Out-Null
-
-    # The workflows arrived in the first push, so GitHub has not registered Promote to stable yet.
-    Register-Workflows $full "main"
+    Register-Workflows $full "master"
 
     # Promote to stable, which creates the stable branch. A registered workflow can take a moment to start.
     foreach ($try in 1..12) {
-        & $gh workflow run promote.yml --repo $full --ref main 2>$null
+        & $gh workflow run promote.yml --repo $full --ref master 2>$null
         if ($LASTEXITCODE -eq 0) { break }
         if ($try -eq 12) { throw "Could not start Promote to stable in $full; run it by hand." }
         Start-Sleep -Seconds 5
     }
-    Write-Host "Created $full and started Promote to stable. Check that the stable branch exists before the first skills sync."
+    Write-Host "Created $full and started Promote to stable. Check the stable branch exists before making a factory repository."
 }
 
-function Get-SkillsRulesetBodies([int]$AppId = $PromoteAppId) {
-    # main takes changes by pull request with the skill check green. stable is what every factory repository
-    # trusts (a sync matching it merges by itself), so with a promote App only that App may move it; without
-    # one, Promote to stable pushes with the workflow's own token, which no ruleset can name, so stable is
-    # only kept from deletion.
-    $main = @{
-        name          = $SkillsMainRuleset
-        target        = "branch"
-        enforcement   = "active"
-        bypass_actors = @(@{ actor_id = 5; actor_type = "RepositoryRole"; bypass_mode = "pull_request" })
-        conditions    = @{ ref_name = @{ include = @("refs/heads/main"); exclude = @() } }
-        rules         = @(
-            @{ type = "deletion" }
-            @{ type = "non_fast_forward" }
-            @{
-                type       = "pull_request"
-                parameters = @{
-                    allowed_merge_methods             = @("merge", "squash", "rebase")
-                    dismiss_stale_reviews_on_push     = $true
-                    require_code_owner_review         = $false
-                    require_extra_approval_for_unattributed_changes = $true
-                    require_last_push_approval        = $false
-                    required_approving_review_count   = 0
-                    required_review_thread_resolution = $true
-                }
-            }
-            @{
-                type       = "required_status_checks"
-                parameters = @{
-                    do_not_enforce_on_create             = $false
-                    required_status_checks               = @(@{ context = "check"; integration_id = $GitHubActionsAppId })
-                    strict_required_status_checks_policy = $false
-                }
-            }
-        )
-    }
+function Get-StableRulesetBody([int]$AppId = $PromoteAppId) {
+    # stable is what every factory repository runs. With a promote App only that App may move it; without one,
+    # Promote to stable pushes with the workflow's own token, which no ruleset can name, so stable is only kept
+    # from deletion. master is covered by the organisation ruleset, as in every factory repository.
     $stable = @{
-        name          = $SkillsStableRuleset
+        name          = $StableRuleset
         target        = "branch"
         enforcement   = "active"
         bypass_actors = @()
@@ -219,12 +190,21 @@ function Get-SkillsRulesetBodies([int]$AppId = $PromoteAppId) {
             @{ type = "non_fast_forward" }
         )
     }
-    return @($main, $stable)
+    return $stable
 }
 
-function Set-SkillsProtection {
-    $full = "$Org/$SkillsRepo"
-    if (-not (Invoke-GhApi "repos/$full" -AllowNotFound)) { Write-Host "Protecting the skills repository needs $full to exist."; return }
+function Set-CentralProtection {
+    $full = "$Org/$FactoryRepo"
+    if (-not (Invoke-GhApi "repos/$full" -AllowNotFound)) { Write-Host "Protecting the factory repository needs $full to exist."; return }
+
+    # It runs its own factory, so the organisation ruleset covers its master.
+    $factory = @(Invoke-GhApi "repos/$full/properties/values") | Where-Object property_name -EQ $PropertyName
+    if ($factory.value -ne "true" -and $Cmdlet.ShouldProcess($full, "set $PropertyName to true")) {
+        Invoke-GhApi "orgs/$Org/properties/values" -Method PATCH -Body @{
+            repository_names = @($FactoryRepo)
+            properties       = @(@{ property_name = $PropertyName; value = "true" })
+        } | Out-Null
+    }
 
     # Lock stable to the promote App only once Promote can push as it; otherwise Promote would be locked out.
     $appId = $PromoteAppId
@@ -238,27 +218,23 @@ function Set-SkillsProtection {
         }
     }
 
-    $existing = @(Invoke-GhApi "repos/$full/rulesets?per_page=100")
-    foreach ($body in Get-SkillsRulesetBodies $appId) {
-        $found = $existing | Where-Object name -EQ $body.name | Select-Object -First 1
-        if (-not $Cmdlet.ShouldProcess("$full ruleset '$($body.name)'", $(if ($found) { "update it" } else { "create it" }))) { continue }
-        if ($found) { Invoke-GhApi "repos/$full/rulesets/$($found.id)" -Method PUT -Body $body | Out-Null }
-        else { Invoke-GhApi "repos/$full/rulesets" -Method POST -Body $body | Out-Null }
-        Write-Host "Set the ruleset '$($body.name)' on $full."
-    }
+    $body = Get-StableRulesetBody $appId
+    $found = @(Invoke-GhApi "repos/$full/rulesets?per_page=100") | Where-Object name -EQ $body.name | Select-Object -First 1
+    if (-not $Cmdlet.ShouldProcess("$full ruleset '$($body.name)'", $(if ($found) { "update it" } else { "create it" }))) { return }
+    if ($found) { Invoke-GhApi "repos/$full/rulesets/$($found.id)" -Method PUT -Body $body | Out-Null }
+    else { Invoke-GhApi "repos/$full/rulesets" -Method POST -Body $body | Out-Null }
+    Write-Host "Set the ruleset '$($body.name)' on $full."
 }
 
 # --- 4. The template repository --------------------------------------------
 
 function Edit-OwnerNames([string]$Dir) {
-    # Writes the organisation's team and skills repository where the reference repository names its owner.
+    # Writes the organisation's team where the reference names its owner: the code owners and the people told
+    # when a hold starts. The factory repository's name goes into the callers (ConvertTo-Caller).
     $teamRef = "$Org/$Team"
     $edits = @(
         @{ File = ".github/CODEOWNERS"; From = "@$SourceOwner"; To = "@$teamRef" }
         @{ File = ".github/merge-policy.yml"; From = "  - $SourceOwner"; To = "  - $teamRef" }
-        @{ File = ".github/merge-policy.yml"; From = $SourceSkills; To = "$Org/$SkillsRepo" }
-        @{ File = ".github/workflows/skills-sync.yml"; From = $SourceSkills; To = "$Org/$SkillsRepo" }
-        @{ File = "scripts/setup-labels.ps1"; From = $SourceFactory; To = "$Org/$TemplateRepo" }
     )
     foreach ($edit in $edits) {
         $path = Join-Path $Dir $edit.File
@@ -266,43 +242,97 @@ function Edit-OwnerNames([string]$Dir) {
         if (-not $text.Contains($edit.From)) { throw "$($edit.File) no longer contains '$($edit.From)'; update Edit-OwnerNames." }
         Set-Content -Path $path -Value $text.Replace($edit.From, $edit.To) -NoNewline -Encoding utf8NoBOM
     }
+}
 
-    # The README links the reference repository's own Project.
-    $readme = Join-Path $Dir "README.md"
-    $projectUrl = if ($ProjectNumber) { "https://github.com/orgs/$Org/projects/$ProjectNumber" } else { "https://github.com/orgs/$Org/projects" }
-    $text = Get-Content -Raw $readme
-    Set-Content -Path $readme -Value ($text -replace "https://github\.com/users/$([regex]::Escape($SourceOwner))/projects/\d+", $projectUrl) -NoNewline -Encoding utf8NoBOM
-
-    # Anything else that still names the old owner, outside the synced skills and the reference-only files, is for a person to look at.
+function Get-TemplateFiles([string]$Dir) {
+    # What a factory repository gets: its own settings and documents, the two required checks (a called job's
+    # check would be named "caller / callee", which the ruleset does not require), and a caller for each of the
+    # factory's workflows. Everything else (the workflows' logic, the skills, the scripts, the guide) stays in
+    # the factory repository.
     $root = (Resolve-Path $Dir).Path
-    $left = Get-ChildItem -Path $Dir -Recurse -File |
-        Where-Object {
-            $relative = [IO.Path]::GetRelativePath($root, $_.FullName) -replace '\\', '/'
-            $relative -notmatch '^\.git/|^\.github/skills/' -and $relative -notin $ReferenceOnlyFiles
-        } |
-        Select-String -SimpleMatch $SourceOwner
+    $own = ".gitattributes", ".gitignore", "AGENTS.md", "CLAUDE.md", "README.md",
+        ".github/CODEOWNERS", ".github/merge-policy.yml", ".github/pull_request_template.md", ".github/dependabot.yml",
+        ".github/workflows/pr-shape.yml", ".github/workflows/dependency-review.yml",
+        "docs/architecture/README.md", "docs/plans/README.md", "docs/factory/README.md"
+    $files = @($own | Where-Object { Test-Path (Join-Path $root $_) })
+    foreach ($folder in ".github/ISSUE_TEMPLATE", ".github/instructions") {
+        $files += @(Get-ChildItem -File (Join-Path $root $folder) -ErrorAction SilentlyContinue | ForEach-Object { "$folder/$($_.Name)" })
+    }
+    $files += @(Get-ChildItem -File (Join-Path $root ".github/workflows") -Filter *.yml |
+            Where-Object { (Get-Content -Raw $_.FullName) -match 'uses: \./\.github/workflows/factory-' } |
+            ForEach-Object { ".github/workflows/$($_.Name)" })
+    return @($files | Sort-Object -Unique)
+}
+
+function ConvertTo-Caller([string]$Text, [string]$Factory) {
+    # The factory repository's own callers use its workflows from the same commit; a factory repository's use
+    # them from the factory repository at stable.
+    return [regex]::Replace($Text, 'uses: \./\.github/workflows/(factory-[\w-]+\.yml)', "uses: $Factory/.github/workflows/`$1@stable")
+}
+
+function New-TemplateFiles([string]$Source, [string]$Dest, [string]$Factory) {
+    # Builds the template's files from a copy of the factory repository.
+    foreach ($file in Get-TemplateFiles $Source) {
+        $to = Join-Path $Dest $file
+        New-Item -ItemType Directory -Force (Split-Path $to) | Out-Null
+        $text = Get-Content -Raw (Join-Path $Source $file)
+        if ($file -like ".github/workflows/*") { $text = ConvertTo-Caller $text $Factory }
+        Set-Content -Path $to -Value $text -NoNewline -Encoding utf8NoBOM
+    }
+    Edit-OwnerNames $Dest
+
+    # The factory README links the guide and the quirks register beside it; a factory repository has neither.
+    $readme = Join-Path $Dest "docs/factory/README.md"
+    $text = Get-Content -Raw $readme
+    if (-not $text.Contains("](SETUP.md)")) { throw "docs/factory/README.md no longer links SETUP.md; update New-TemplateFiles." }
+    foreach ($name in "SETUP.md", "github-quirks.md") { $text = $text.Replace("]($name)", "](https://github.com/$Factory/blob/master/docs/factory/$name)") }
+    Set-Content -Path $readme -Value $text -NoNewline -Encoding utf8NoBOM
+
+    # Anything that still names the reference's owner is for a person to look at. -Force: on Linux, .github is hidden.
+    $left = Get-ChildItem -Path $Dest -Recurse -File -Force | Select-String -SimpleMatch $SourceOwner
     if ($left) { Write-Warning "Still names ${SourceOwner}; check these by hand:`n$($left -join "`n")" }
 }
 
 function New-TemplateRepo {
     $full = "$Org/$TemplateRepo"
+    $factory = "$Org/$FactoryRepo"
     if (Invoke-GhApi "repos/$full" -AllowNotFound) { Write-Host "$full exists; leaving it as it is (change it by pull request)."; return }
-    if (-not $Cmdlet.ShouldProcess($full, "create it private from $SourceFactory master's files, with $Org's names, as a template")) { return }
+    if (-not $Cmdlet.ShouldProcess($full, "create it private with $factory's template files and callers, as a template")) { return }
 
+    $source = New-WorkFolder "$FactoryRepo-source"
+    Invoke-Gh @("repo", "clone", $factory, $source, "--", "--branch", "master", "--depth", "1") | Out-Null
     $work = New-WorkFolder $TemplateRepo
-    Invoke-Gh @("repo", "clone", $SourceFactory, $work, "--", "--branch", "master", "--depth", "1") | Out-Null
-    # Only the files: the reference repository's history stays behind.
-    Remove-Item -Recurse -Force (Join-Path $work ".git")
-    Edit-OwnerNames $work
-    Remove-ReferenceOnlyFiles $work
+    New-TemplateFiles $source $work $factory
 
     Invoke-Gh @("repo", "create", $full, "--private", "--description", "Template for factory repositories") | Out-Null
     Invoke-Git @("-C", $work, "init", "-q", "-b", "master")
     Invoke-Git @("-C", $work, "add", "-A")
-    Invoke-Git @("-C", $work, "commit", "-q", "-m", "Factory files from $SourceFactory")
+    Invoke-Git @("-C", $work, "commit", "-q", "-m", "Factory repository files from $factory")
     Invoke-Git @("-C", $work, "push", "https://github.com/$full.git", "master:master")
     Invoke-GhApi "repos/$full" -Method PATCH -Body @{ is_template = $true } | Out-Null
     Write-Host "Created the template $full."
+}
+
+function Get-ProjectSource([string]$Value) {
+    # "owner/number" -> the owner and the Project number; anything else is $null.
+    if ($Value -match '^([A-Za-z0-9-]+)/(\d+)$') { return [pscustomobject]@{ Owner = $Matches[1]; Number = [int]$Matches[2] } }
+    return $null
+}
+
+function Add-ProjectBoard([string]$FullName) {
+    # Each project has its own board, where people see what is where and what needs them. The copy keeps the
+    # views, their filters, the Status options and the built-in workflows, but not the auto-add, which only
+    # the web page sets.
+    $owner, $name = $FullName.Split("/")
+    $linked = & $gh api graphql -f query="query{repository(owner:`"$owner`",name:`"$name`"){projectsV2(first:5){nodes{number}}}}" --jq '.data.repository.projectsV2.nodes[0].number' 2>$null
+    if ($linked) { Write-Host "$FullName is linked to Project $linked."; return }
+    $source = Get-ProjectSource $CopyProjectFrom
+    if (-not $source) { Write-Warning "$FullName has no board. Pass -CopyProjectFrom <owner>/<number>, or make one by hand (SETUP.md)."; return }
+    if (-not $Cmdlet.ShouldProcess($FullName, "copy Project $CopyProjectFrom as '$name' and link it")) { return }
+    # Needs gh signed in with the project scope: gh auth refresh -s project
+    $number = Invoke-Gh @("project", "copy", "$($source.Number)", "--source-owner", $source.Owner, "--target-owner", $owner, "--title", $name, "--format", "json", "--jq", ".number")
+    Invoke-Gh @("project", "link", "$number", "--owner", $owner, "--repo", $FullName) | Out-Null
+    Write-Host "Copied Project $CopyProjectFrom as $owner's Project $number and linked it to $FullName."
 }
 
 # --- 5. A new factory repository -------------------------------------------
@@ -322,7 +352,7 @@ function New-FactoryRepo {
 
     Register-Workflows $full
 
-    if (-not $Cmdlet.ShouldProcess($full, "set $PropertyName, labels, security settings, secret and variable access, Project link")) { return }
+    if (-not $Cmdlet.ShouldProcess($full, "set $PropertyName, labels, security settings, secret and variable access")) { return }
 
     # The organisation ruleset applies once the property is true.
     Invoke-GhApi "orgs/$Org/properties/values" -Method PATCH -Body @{
@@ -364,10 +394,7 @@ function New-FactoryRepo {
         }
     }
 
-    if ($ProjectNumber) {
-        # Needs gh signed in with the project scope: gh auth refresh -s project
-        Invoke-Gh @("project", "link", "$ProjectNumber", "--owner", $Org, "--repo", $full) | Out-Null
-    }
+    Add-ProjectBoard $full
     Write-Host "Set up $full."
 }
 
@@ -376,8 +403,8 @@ function New-FactoryRepo {
 Test-PersonSteps
 Set-FactoryProperty
 Set-OrgRuleset
-New-SkillsRepo
-Set-SkillsProtection
+New-CentralRepo
+Set-CentralProtection
 New-TemplateRepo
 if ($Repo) { New-FactoryRepo }
 
@@ -385,6 +412,7 @@ Write-Host ""
 Write-Host "Done. A person still checks, in the web page:"
 Write-Host " - both Apps are installed on the new repositories (if they are installed on selected repositories only);"
 Write-Host " - the Copilot cloud agent is allowed in them (if the Copilot policy names repositories)."
+Write-Host " - the board's auto-add workflow is on for the new repository (Workflows, Auto-add to project; no API sets it)."
 if ($Repo) {
     Write-Host "Then run ./scripts/check-setup.ps1 -Repo $Org/${Repo}: nothing may fail."
     Write-Host "Then check it works: gh workflow run skills-sync.yml --repo $Org/$Repo, and watch the merge gate merge"
