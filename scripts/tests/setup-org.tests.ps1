@@ -112,6 +112,14 @@ foreach ($name in $reusable) {
 }
 Write-Host "PASS each of the $($reusable.Count) factory workflows is reusable only, has one caller, no concurrency group and no vars"
 
+# --- 2b. The board to copy ----------------------------------------------------
+
+$p = Get-ProjectSource "phoenix/7"
+if ($p.Owner -ne "phoenix" -or $p.Number -ne 7) { throw "FAIL board source: $($p | ConvertTo-Json -Compress)" }
+if (Get-ProjectSource "") { throw "FAIL an empty board source gave one" }
+if (Get-ProjectSource "phoenix/projects/7") { throw "FAIL a URL is not owner/number" }
+Write-Host "PASS the board to copy is read as owner/number"
+
 # --- 3. The template's files, from a copy of this repository ------------------
 
 $copy = Join-Path ([IO.Path]::GetTempPath()) "setup-org-tests-$(Get-Random)"

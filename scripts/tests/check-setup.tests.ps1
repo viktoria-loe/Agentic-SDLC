@@ -102,3 +102,10 @@ foreach ($want in "pull request", "stable", "promote.yml", "marketplace") {
 }
 if (-not ((Test-FactoryRepository $masterRules $stableRules $workflows '{ "name": "x", "plugins": [] }') -match "plugin")) { throw "FAIL a marketplace with no plugins was not reported" }
 Write-Host "PASS the factory repository: master and stable protected, Promote to stable registered, its marketplace"
+
+# --- The linked Project ------------------------------------------------------------
+
+Assert-Equal (Get-ProjectStatus @("Factory") $true) "PASS" "a linked Project"
+Assert-Equal (Get-ProjectStatus @() $false) "FAIL" "no Project, seen by a person"
+Assert-Equal (Get-ProjectStatus @() $true) "SKIP" "no Project seen by a workflow token, which cannot see Projects"
+Write-Host "PASS a workflow token that sees no Project skips the check instead of failing it"

@@ -21,7 +21,8 @@ It checks:
     repository's at stable;
   - the skills: at the release the factory's stable points to, and each loads;
   - the factory repository itself: master and stable protected, Promote to
-    stable registered, its plugin listed.
+    stable registered, its plugin listed;
+  - the project's board (a GitHub Project) is linked.
 
 The factory repository is read from this repository's merge-gate.yml caller (in
 the factory repository itself, the callers use its own workflows), and the
@@ -119,6 +120,14 @@ function Test-HasStack([string]$AgentsText) {
     # AGENTS.md says "_TODO_" under "How to verify work" until the stack is chosen.
     $section = ($AgentsText -split '## How to verify work', 2)[1]
     return [bool]$section -and $section -notmatch '_TODO_'
+}
+
+function Get-ProjectStatus([string[]]$Titles, [bool]$InWorkflow) {
+    # A workflow's own token is given an empty list of Projects rather than refused (seen on the weekly
+    # check's first run, 1 December), so none seen there is a skip, not a failure.
+    if (@($Titles | Where-Object { $_ }).Count) { return "PASS" }
+    if ($InWorkflow) { return "SKIP" }
+    return "FAIL"
 }
 
 function Get-StatusForError([string]$Message) {
@@ -293,6 +302,17 @@ Invoke-Check "Factory repository" {
         @((Invoke-GhApi "repos/$factory/actions/workflows?per_page=100" -Factory).workflows.path) (Get-RepoFile $factory ".claude-plugin/marketplace.json" "master" -Factory)
     if ($problems) { Add-Result "FAIL" "Factory repository" "$($factory): $($problems -join '; ') (SETUP.md)" }
     else { Add-Result "PASS" "Factory repository" "$($factory): master and stable protected, Promote to stable registered, its plugin listed" }
+}
+
+Invoke-Check "Project" {
+    $owner, $name = $Repo.Split("/")
+    $projects = & $gh api graphql -f query="query{repository(owner:`"$owner`",name:`"$name`"){projectsV2(first:5){nodes{title}}}}" --jq '.data.repository.projectsV2.nodes[].title' 2>$null
+    if ($LASTEXITCODE -ne 0) { Add-Result "WARN" "Project" "could not read the linked Projects (gh needs the project scope: gh auth refresh -s project)"; return }
+    switch (Get-ProjectStatus @($projects) ($env:GITHUB_ACTIONS -eq "true")) {
+        "PASS" { Add-Result "PASS" "Project" "linked: $($projects -join ', ')" }
+        "SKIP" { Add-Result "SKIP" "Project" "a workflow's own token sees no Projects; run the check signed in as a person to see it" }
+        default { Add-Result "FAIL" "Project" "no Project is linked (SETUP.md: the project's board)" }
+    }
 }
 
 # --- Report ------------------------------------------------------------------------

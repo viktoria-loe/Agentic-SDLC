@@ -31,6 +31,8 @@ Then it does each step below, skipping any that is already done:
   5. With -Repo: a new factory repository from the template, with a commit
      that registers its workflows, then `factory` set to true, the labels, the security settings, and access to the
      organisation's secrets and variables.
+     With -CopyProjectFrom, it also gets its own board: a copy of that Project,
+     titled with the repository's name and linked to it.
 
 With -WhatIf it reads everything and changes nothing.
 
@@ -60,7 +62,10 @@ param(
     [switch]$NoSecurityAddOns,
     # The App ID of the organisation's promote App, the only thing allowed to move the factory
     # repository's stable branch. Leave it out on the first run: stable is then only kept from deletion.
-    [int]$PromoteAppId
+    [int]$PromoteAppId,
+    # A board to copy for each new project repository, as owner/number (for example phoenix/1). Each project gets
+    # its own board; without this, a person makes one by hand (SETUP.md).
+    [string]$CopyProjectFrom
 )
 
 $ErrorActionPreference = "Stop"
@@ -308,6 +313,28 @@ function New-TemplateRepo {
     Write-Host "Created the template $full."
 }
 
+function Get-ProjectSource([string]$Value) {
+    # "owner/number" -> the owner and the Project number; anything else is $null.
+    if ($Value -match '^([A-Za-z0-9-]+)/(\d+)$') { return [pscustomobject]@{ Owner = $Matches[1]; Number = [int]$Matches[2] } }
+    return $null
+}
+
+function Add-ProjectBoard([string]$FullName) {
+    # Each project has its own board, where people see what is where and what needs them. The copy keeps the
+    # views, their filters, the Status options and the built-in workflows, but not the auto-add, which only
+    # the web page sets.
+    $owner, $name = $FullName.Split("/")
+    $linked = & $gh api graphql -f query="query{repository(owner:`"$owner`",name:`"$name`"){projectsV2(first:5){nodes{number}}}}" --jq '.data.repository.projectsV2.nodes[0].number' 2>$null
+    if ($linked) { Write-Host "$FullName is linked to Project $linked."; return }
+    $source = Get-ProjectSource $CopyProjectFrom
+    if (-not $source) { Write-Warning "$FullName has no board. Pass -CopyProjectFrom <owner>/<number>, or make one by hand (SETUP.md)."; return }
+    if (-not $Cmdlet.ShouldProcess($FullName, "copy Project $CopyProjectFrom as '$name' and link it")) { return }
+    # Needs gh signed in with the project scope: gh auth refresh -s project
+    $number = Invoke-Gh @("project", "copy", "$($source.Number)", "--source-owner", $source.Owner, "--target-owner", $owner, "--title", $name, "--format", "json", "--jq", ".number")
+    Invoke-Gh @("project", "link", "$number", "--owner", $owner, "--repo", $FullName) | Out-Null
+    Write-Host "Copied Project $CopyProjectFrom as $owner's Project $number and linked it to $FullName."
+}
+
 # --- 5. A new factory repository -------------------------------------------
 
 function New-FactoryRepo {
@@ -367,6 +394,7 @@ function New-FactoryRepo {
         }
     }
 
+    Add-ProjectBoard $full
     Write-Host "Set up $full."
 }
 
@@ -384,6 +412,7 @@ Write-Host ""
 Write-Host "Done. A person still checks, in the web page:"
 Write-Host " - both Apps are installed on the new repositories (if they are installed on selected repositories only);"
 Write-Host " - the Copilot cloud agent is allowed in them (if the Copilot policy names repositories)."
+Write-Host " - the board's auto-add workflow is on for the new repository (Workflows, Auto-add to project; no API sets it)."
 if ($Repo) {
     Write-Host "Then run ./scripts/check-setup.ps1 -Repo $Org/${Repo}: nothing may fail."
     Write-Host "Then check it works: gh workflow run skills-sync.yml --repo $Org/$Repo, and watch the merge gate merge"
