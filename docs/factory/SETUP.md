@@ -2,7 +2,7 @@
 
 What an organisation owner and an agent do to run the factory. A person does every step marked **Person**, in one sitting; the agent does the rest with [`scripts/setup-org.ps1`](../../scripts/setup-org.ps1). Secrets go from the person straight into GitHub, so the agent never sees them.
 
-The setup script is a draft that has not yet run against a real organisation, so read what it reports.
+The setup script is a draft that has not yet run against a real organisation, so read what it reports. On a personal account, as this factory runs today, see [On a personal account](#on-a-personal-account).
 
 ## What you end up with
 
@@ -85,6 +85,25 @@ The factory works on an empty repository, but agents should not take product tic
 5. **Walking skeleton:** an app that builds, runs and passes one test, with that CI job green.
 6. **First feature:** grill it into a feature issue and tickets with acceptance criteria, files in scope and a risk tier, then triage them to `status:ready`. Grill one or two features ahead of the agents, not all at once.
 
-## The reference repository
+## On a personal account
 
-[viktoria-loe/Agentic-SDLC](https://github.com/viktoria-loe/Agentic-SDLC) is set up the same way on a personal account, by hand: public, so the ruleset and the security features are free; its own ruleset on `master` instead of an organisation one; and no promote App, because a personal account's ruleset cannot name the workflow's own token, so `stable` is only kept from deletion and only the owner has write access. Each has its own board, [Project 1](https://github.com/users/viktoria-loe/projects/1) and [Project 2](https://github.com/users/viktoria-loe/projects/2). Developers add its skills to Claude Code once: `claude plugin marketplace add viktoria-loe/Agentic-SDLC#stable`, then `claude plugin install agentic-sdlc@agentic-sdlc`. [ai-bids-agentic-sdlc](https://github.com/viktoria-loe/ai-bids-agentic-sdlc) was set up from it on 30 November as a full copy, before the factory moved to one central repository; it keeps its copy and may drift.
+This is how we run today: [viktoria-loe/Agentic-SDLC](https://github.com/viktoria-loe/Agentic-SDLC) is the factory repository and [ai-bids-agentic-sdlc](https://github.com/viktoria-loe/ai-bids-agentic-sdlc) is the first project repository, both on one person's account. It works like the organisation setup, with these differences:
+
+- **Both repositories are public.** A private repository on a personal account needs GitHub Pro for the ruleset, and has no dependency review, CodeQL or secret scanning.
+- **No service account.** Copilot's pull requests carry the owner's name, and nobody can approve their own pull request, so the owner merges the tier 1 ones with the ruleset's admin bypass.
+- **`stable` is only kept from deletion.** A personal account's ruleset cannot name the workflow's own token, so there is no promote App; only the owner has write access.
+- **No setup script makes the repository.** The steps below are by hand, with `scripts/new-project-files.ps1` for the files.
+
+**Person, once (the factory repository and the first project):** the two Apps on the account, webhook off, installed on the factory repository and each project repository, permissions as in the organisation steps; the two fine-grained tokens with access to the same repositories; a Copilot plan with the cloud agent on for each project repository; and the first board, made in the web page as in the organisation steps.
+
+**For each new project repository:**
+
+1. **Person:** add the new repository to both Apps' installations and both tokens' repository access, allow the Copilot cloud agent in it, and set its four secrets (`gh secret set <name> --repo <owner>/<repository>`; a key goes in with `Get-Content -Raw key.pem | gh secret set FACTORY_APP_PRIVATE_KEY --repo <owner>/<repository>`).
+2. **Agent:** create it public with `master` as its default branch. In a clone of it, run `./scripts/new-project-files.ps1 -Dest <the clone>` from a clone of the factory repository. It writes the template's files with each workflow a caller of the factory's at `stable`, and keeps the project's own `README.md`, `docs/plans/` and `docs/architecture/`. Push to `master`, before the ruleset exists. A project that was a full copy of the factory also deletes its `scripts/` (ai-bids-agentic-sdlc did, in #17).
+3. **Agent:** check `gh workflow list` lists every workflow file; for any missing, push a commit that adds a trailing blank line to it ([evidence](github-quirks.md#workflows-from-a-repositorys-first-push-may-be-unregistered)).
+4. **Agent:** the variables `FACTORY_APP_CLIENT_ID`, `REVIEWER_APP_CLIENT_ID` and `REVIEWER_APP_SLUG` (the same values as the factory repository's); the labels (`./scripts/setup-labels.ps1 -Repo <owner>/<repository>`); and the settings: the Actions token read-only by default, Dependabot alerts and security updates, secret scanning and push protection, and CodeQL default setup.
+5. **Agent:** the `master` ruleset, copied from the factory repository's: `gh api repos/viktoria-loe/Agentic-SDLC/rulesets/27721238 --jq '{name, target, enforcement, bypass_actors, conditions, rules}' | gh api -X POST repos/<owner>/<repository>/rulesets --input -`.
+6. **Agent:** the board, copied from the first one and linked: `gh project copy <number> --source-owner <owner> --target-owner <owner> --title <repository>`, then `gh project link <new number> --owner <owner> --repo <owner>/<repository>` (gh needs the project scope). **Person:** turn on its auto-add in the web page (Workflows → Auto-add to project → the repository, filter `is:issue,pr is:open`).
+7. Check it works as in the organisation steps: `check-setup.ps1` with nothing failing, then the skills sync by hand (`gh workflow run skills-sync.yml --repo <owner>/<repository>`), then one small `risk:low`, `route:agent` ticket from ready to merged. ai-bids-agentic-sdlc was checked this way on 1 December (its #17 to #20).
+
+Developers add the skills to Claude Code once: `claude plugin marketplace add viktoria-loe/Agentic-SDLC#stable`, then `claude plugin install agentic-sdlc@agentic-sdlc`.
