@@ -107,10 +107,3 @@ foreach ($want in "pull request", "check", "stable", "promote.yml", "sync.yml", 
 }
 if (-not ((Test-SkillsRepository $mainRules $stableRules $workflows '{ "name": "x", "plugins": [] }') -match "plugin")) { throw "FAIL a marketplace with no plugins was not reported" }
 Write-Host "PASS the skills repository: its rulesets, its three workflows and its marketplace"
-
-# --- The linked Project ------------------------------------------------------------
-
-Assert-Equal (Get-ProjectStatus @("Factory") $true) "PASS" "a linked Project"
-Assert-Equal (Get-ProjectStatus @() $false) "FAIL" "no Project, seen by a person"
-Assert-Equal (Get-ProjectStatus @() $true) "SKIP" "no Project seen by a workflow token, which cannot see Projects"
-Write-Host "PASS a workflow token that sees no Project skips the check instead of failing it"

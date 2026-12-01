@@ -3,8 +3,7 @@
 # A ticket closed by its merged pull request already loses status:in-review in
 # the merge gate; this covers every other way a ticket closes (not planned, a
 # duplicate, closed by hand), so a closed ticket never sits in a stage view or
-# the "Needs a person" search. The Project board's Done column comes from
-# GitHub's built-in automation, not from labels.
+# the "Needs a person" search.
 #
 # Only GitHub's own issue event and label names are used, so nothing a ticket's
 # author writes reaches a shell.

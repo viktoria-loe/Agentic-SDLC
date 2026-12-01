@@ -21,8 +21,7 @@ It checks:
   - the skills repository itself: main and stable protected, its workflows
     registered, its plugin listed;
   - the copied factory files match the reference repository, apart from the
-    differences that are meant to be there;
-  - a Project is linked.
+    differences that are meant to be there.
 
 Everything it needs is read from the repository itself: the reference from
 the SETUP.md link in docs/factory/README.md, the skills repository from
@@ -44,7 +43,7 @@ $ErrorActionPreference = "Stop"
 $gh = (Get-Command gh -ErrorAction SilentlyContinue)?.Source ?? "C:\Program Files\GitHub CLI\gh.exe"
 $RequiredSecrets = "FACTORY_APP_PRIVATE_KEY", "REVIEWER_APP_PRIVATE_KEY", "COPILOT_ASSIGN_TOKEN", "COPILOT_REVIEW_TOKEN"
 $RequiredVariables = "FACTORY_APP_CLIENT_ID", "REVIEWER_APP_CLIENT_ID", "REVIEWER_APP_SLUG"
-# Copied files that are meant to name their own repository, owner or Project.
+# Copied files that are meant to name their own repository or owner.
 $ExpectedDifferences = ".github/CODEOWNERS", ".github/merge-policy.yml", ".github/workflows/skills-sync.yml", "scripts/setup-labels.ps1", "README.md", "docs/factory/README.md"
 # AGENTS.md gains the repository's own commands once it has a stack.
 $OwnFilesOnceBuilt = "AGENTS.md"
@@ -71,13 +70,13 @@ function Test-SkillFrontmatter([string]$Folder, [string]$Text) {
 
 function Test-SameApartFromExpected([string]$Path, [string]$Ours, [string]$Theirs, [string[]]$Names, [string[]]$Expected) {
     # Line endings, trailing spaces and trailing blank lines (the registration commit adds one) never count.
-    # In the files meant to name their own repository, lines naming either repository or owner, a Project, or
-    # the setup guide (the reference links it beside itself, a copy links the reference's) do not count either.
+    # In the files meant to name their own repository, lines naming either repository or owner, or the setup
+    # guide (the reference links it beside itself, a copy links the reference's) do not count either.
     $normalise = {
         param($text)
         $lines = @(($text -replace "`r`n", "`n").TrimEnd() -split "`n" | ForEach-Object { $_.TrimEnd() })
         if ($Path -in $Expected) {
-            $lines = @($lines | Where-Object { $line = $_; -not ($Names | Where-Object { $line.Contains($_) }) -and $line -notmatch '/projects/\d+|\]\(SETUP\.md\)' })
+            $lines = @($lines | Where-Object { $line = $_; -not ($Names | Where-Object { $line.Contains($_) }) -and $line -notmatch '\]\(SETUP\.md\)' })
         }
         $lines -join "`n"
     }
@@ -119,14 +118,6 @@ function Get-StatusForError([string]$Message) {
     # A token that cannot see something (the weekly workflow's own token cannot list secrets or read admin
     # settings) skips that check; anything else that stops a check is a failure.
     if ($Message -match 'HTTP 403|Resource not accessible|Must have admin|need admin access') { return "SKIP" }
-    return "FAIL"
-}
-
-function Get-ProjectStatus([string[]]$Titles, [bool]$InWorkflow) {
-    # A workflow's own token is given an empty list of Projects rather than refused (seen on the weekly
-    # check's first run, 1 December), so none seen there is a skip, not a failure.
-    if (@($Titles | Where-Object { $_ }).Count) { return "PASS" }
-    if ($InWorkflow) { return "SKIP" }
     return "FAIL"
 }
 
@@ -328,24 +319,13 @@ Invoke-Check "Factory files current" {
     if (-not ($missing -or $behind)) { Add-Result "PASS" "Factory files current" "match $reference, apart from the expected differences" }
 }
 
-Invoke-Check "Project" {
-    $owner, $name = $Repo.Split("/")
-    $projects = & $gh api graphql -f query="query{repository(owner:`"$owner`",name:`"$name`"){projectsV2(first:5){nodes{title}}}}" --jq '.data.repository.projectsV2.nodes[].title' 2>$null
-    if ($LASTEXITCODE -ne 0) { Add-Result "WARN" "Project" "could not read the linked Projects (gh needs the project scope: gh auth refresh -s project)"; return }
-    switch (Get-ProjectStatus @($projects) ($env:GITHUB_ACTIONS -eq "true")) {
-        "PASS" { Add-Result "PASS" "Project" "linked: $($projects -join ', ')" }
-        "SKIP" { Add-Result "SKIP" "Project" "a workflow's own token sees no Projects; run the check signed in as a person to see it" }
-        default { Add-Result "FAIL" "Project" "no Project is linked (SETUP.md, version A step 3)" }
-    }
-}
-
 # --- Report ------------------------------------------------------------------------
 
 $width = ($script:Results.Check | Measure-Object -Maximum Length).Maximum
 foreach ($r in $script:Results) { Write-Host ("{0,-4}  {1}  {2}" -f $r.Status, $r.Check.PadRight($width), $r.Detail) }
 $skipped = @($script:Results | Where-Object Status -EQ "SKIP").Count
 if ($skipped) { Write-Host "$skipped check(s) skipped: this token cannot see them. They fail only when someone changes them, which a person does by hand." }
-Write-Host "Not checked (no API shows them): the Apps' installations, Copilot's access to the repository, and the Project's auto-add workflow."
+Write-Host "Not checked (no API shows them): the Apps' installations and Copilot's access to the repository."
 $failed = @($script:Results | Where-Object Status -EQ "FAIL").Count
 if ($failed) { Write-Host "$failed check(s) failed."; exit 1 }
 Write-Host "Nothing failed."
