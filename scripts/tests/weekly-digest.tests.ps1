@@ -51,6 +51,12 @@ $byPerson = [pscustomobject]@{ resolvedBy = [pscustomobject]@{ __typename = "Use
 $byReviewer = [pscustomobject]@{ resolvedBy = [pscustomobject]@{ __typename = "Bot"; login = "agentic-sdlc-reviewer" }; comments = [pscustomobject]@{ nodes = @() } }
 $open = [pscustomobject]@{ resolvedBy = $null; comments = [pscustomobject]@{ nodes = @() } }
 Expect @((Test-PersonResolved $byPerson), (Test-PersonResolved $byReviewer), (Test-PersonResolved $open)) @($true, $false, $false) "who resolved a thread"
+# GitHub reports the reviewer App resolving a thread as a User named "<app>[bot]" (seen on digest #79).
+$appAsUser = [pscustomobject]@{ resolvedBy = [pscustomobject]@{ __typename = "User"; login = "agentic-sdlc-reviewer[bot]" }; comments = [pscustomobject]@{ nodes = @() } }
+Expect (Test-PersonResolved $appAsUser) $false "the reviewer App, reported as a User"
+$copilot = [pscustomobject]@{ resolvedBy = [pscustomobject]@{ __typename = "User"; login = "Copilot" }; comments = [pscustomobject]@{ nodes = @() } }
+$robert = [pscustomobject]@{ resolvedBy = [pscustomobject]@{ __typename = "User"; login = "robot" }; comments = [pscustomobject]@{ nodes = @() } }
+Expect @((Test-PersonResolved $copilot), (Test-PersonResolved $robert)) @($false, $true) "Copilot is not a person; a person whose name ends in t still is"
 
 $wontFix = [pscustomobject]@{ comments = [pscustomobject]@{ nodes = @([pscustomobject]@{ body = "**[test]** missing" }, [pscustomobject]@{ body = "Won't fix: the ticket says no tests." }) } }
 $fixed = [pscustomobject]@{ comments = [pscustomobject]@{ nodes = @([pscustomobject]@{ body = "**[test]** missing" }, [pscustomobject]@{ body = "Fixed in abc." }) } }
