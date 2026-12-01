@@ -32,13 +32,14 @@ foreach ($path in (Join-Path $root "scripts/setup-common.ps1"), $scriptPath) {
 foreach ($f in $functions) { . ([scriptblock]::Create($f.Extent.Text)) }
 Write-Host "PASS parses, $($functions.Count) functions"
 
-# The script's settings, as its param block and top lines would set them for -Org phoenix.
+# The script's settings, as its param block and top lines would set them for -Org phoenix -ProjectNumber 3.
 $gh = (Get-Command gh -ErrorAction SilentlyContinue)?.Source ?? "C:\Program Files\GitHub CLI\gh.exe"
 $Org = "phoenix"; $Team = "factory-owners"; $SkillsRepo = "agentic-skills"; $TemplateRepo = "factory-template"
 $SourceFactory = "viktoria-loe/Agentic-SDLC"; $SourceSkills = "viktoria-loe/agentic-skills"; $SourceOwner = "viktoria-loe"
 $PropertyName = "factory"; $RulesetName = "factory default branch"; $GitHubActionsAppId = 15368
 $Secrets = "FACTORY_APP_PRIVATE_KEY", "REVIEWER_APP_PRIVATE_KEY", "COPILOT_ASSIGN_TOKEN", "COPILOT_REVIEW_TOKEN"
 $Variables = "FACTORY_APP_CLIENT_ID", "REVIEWER_APP_CLIENT_ID", "REVIEWER_APP_SLUG"
+$ProjectNumber = 3
 # Taken from the script itself, so the test checks the values the script really uses.
 foreach ($name in "ReferenceOnlyFiles", "SkillsMainRuleset", "SkillsStableRuleset") {
     $assignment = $ast.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and $_.Left.VariablePath.UserPath -eq $name }
@@ -119,14 +120,15 @@ try {
         ".github/merge-policy.yml"          = "phoenix/agentic-skills"
         ".github/workflows/skills-sync.yml" = "phoenix/agentic-skills/.github/workflows/sync.yml@stable"
         "scripts/setup-labels.ps1"          = "phoenix/factory-template"
+        "README.md"                         = "https://github.com/orgs/phoenix/projects/3"
     }
     foreach ($file in $expect.Keys) {
         $text = Get-Content -Raw (Join-Path $copy $file)
         if (-not $text.Contains($expect[$file])) { throw "FAIL $file lacks $($expect[$file])" }
-        if ($text.Contains("viktoria-loe")) { throw "FAIL $file still names viktoria-loe" }
+        if ($file -ne "README.md" -and $text.Contains("viktoria-loe")) { throw "FAIL $file still names viktoria-loe" }
     }
     if (-not (Get-Content -Raw (Join-Path $copy ".github/merge-policy.yml")).Contains("  - phoenix/factory-owners")) { throw "FAIL hold_notify" }
-    Write-Host "PASS owner names rewritten in 4 files"
+    Write-Host "PASS owner names rewritten in 5 files"
 
     Remove-ReferenceOnlyFiles $copy
     foreach ($file in "docs/factory/SETUP.md", "scripts/setup-org.ps1", "scripts/tests/setup-org.tests.ps1") { if (Test-Path (Join-Path $copy $file)) { throw "FAIL $file still in the template" } }

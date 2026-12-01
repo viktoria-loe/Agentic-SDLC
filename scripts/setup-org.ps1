@@ -10,7 +10,7 @@ DRAFT, 30 November 2026: not yet run against a real organisation. Run it with
 .DESCRIPTION
 An organisation owner first does the person steps in SETUP.md: Copilot
 policies, the service account, the two Apps, the tokens, the organisation
-secrets and variables and the team. This script checks for what
+secrets and variables, the team and the Project. This script checks for what
 it can see of those (the team, secrets and variables) and stops, listing
 what is missing.
 
@@ -28,8 +28,8 @@ Then it does each step below, skipping any that is already done:
      the organisation's team and skills repository written in, marked as a
      template.
   5. With -Repo: a new factory repository from the template, with a commit
-     that registers its workflows, then `factory` set to true, the labels, the security settings, and access to the
-     organisation's secrets and variables.
+     that registers its workflows, then `factory` set to true, the labels, the security settings, access to the
+     organisation's secrets and variables, and a link to the Project.
 
 With -WhatIf it reads everything and changes nothing.
 
@@ -39,7 +39,7 @@ Its tests are in scripts/tests/setup-org.tests.ps1.
 ./scripts/setup-org.ps1 -Org phoenix -Team factory-owners -WhatIf
 
 .EXAMPLE
-./scripts/setup-org.ps1 -Org phoenix -Team factory-owners -Repo first-product
+./scripts/setup-org.ps1 -Org phoenix -Team factory-owners -Repo first-product -ProjectNumber 3
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
@@ -51,6 +51,8 @@ param(
     [string]$TemplateRepo = "factory-template",
     # A new factory repository to create from the template. Leave it out to set up the organisation only.
     [string]$Repo,
+    # The organisation's Project to link the new repository to.
+    [int]$ProjectNumber,
     # Where the files come from.
     [string]$SourceFactory = "viktoria-loe/Agentic-SDLC",
     [string]$SourceSkills = "viktoria-loe/agentic-skills",
@@ -265,6 +267,12 @@ function Edit-OwnerNames([string]$Dir) {
         Set-Content -Path $path -Value $text.Replace($edit.From, $edit.To) -NoNewline -Encoding utf8NoBOM
     }
 
+    # The README links the reference repository's own Project.
+    $readme = Join-Path $Dir "README.md"
+    $projectUrl = if ($ProjectNumber) { "https://github.com/orgs/$Org/projects/$ProjectNumber" } else { "https://github.com/orgs/$Org/projects" }
+    $text = Get-Content -Raw $readme
+    Set-Content -Path $readme -Value ($text -replace "https://github\.com/users/$([regex]::Escape($SourceOwner))/projects/\d+", $projectUrl) -NoNewline -Encoding utf8NoBOM
+
     # Anything else that still names the old owner, outside the synced skills and the reference-only files, is for a person to look at.
     $root = (Resolve-Path $Dir).Path
     $left = Get-ChildItem -Path $Dir -Recurse -File |
@@ -314,7 +322,7 @@ function New-FactoryRepo {
 
     Register-Workflows $full
 
-    if (-not $Cmdlet.ShouldProcess($full, "set $PropertyName, labels, security settings, secret and variable access")) { return }
+    if (-not $Cmdlet.ShouldProcess($full, "set $PropertyName, labels, security settings, secret and variable access, Project link")) { return }
 
     # The organisation ruleset applies once the property is true.
     Invoke-GhApi "orgs/$Org/properties/values" -Method PATCH -Body @{
@@ -356,6 +364,10 @@ function New-FactoryRepo {
         }
     }
 
+    if ($ProjectNumber) {
+        # Needs gh signed in with the project scope: gh auth refresh -s project
+        Invoke-Gh @("project", "link", "$ProjectNumber", "--owner", $Org, "--repo", $full) | Out-Null
+    }
     Write-Host "Set up $full."
 }
 
