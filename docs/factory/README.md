@@ -1,26 +1,62 @@
-# How a ticket moves through the factory
+# How the factory works
 
-- **Triage — `status:triage`:** A person reviews the ticket, plans and routes it, and moves buildable work to ready.
-- **Ready — `status:ready`:** A person marks the ticket ready; `dispatcher.yml` assigns Copilot and starts work for `route:agent` tickets.
-- **In progress — `status:in-progress`:** Copilot builds the ticket; `mark-ready.yml` marks its pull request ready for review and moves the ticket to in review.
-- **In review — `status:in-review`:** `review.yml` reviews the pull request and sends it to a person after three fix rounds; `review-followup.yml` asks Copilot to fix requested changes.
-- **Merged or closed — no `status:` label:** `merge-gate.yml` merges eligible tier 0 pull requests or routes tier 1 to a person; `ticket-closed.yml` removes status labels on other closures.
+Work arrives as GitHub issues, one ticket each. People plan the tickets and decide the exceptions; agents build them; the factory's workflows move them along and merge what is safe to merge. This page is the whole picture. [AGENTS.md](../../AGENTS.md) is how an agent works a ticket, the [merge policy](../../.github/merge-policy.yml) is what may merge without a person, and [SETUP.md](SETUP.md) is how to set the factory up.
 
-Tier 0 pull requests meet the merge policy and may be approved and merged by the factory when checks and review pass; tier 1 pull requests need a person to merge. Before an automatic merge, the factory gives people a 30-minute hold to add the `hold` label, which stops the merge.
+## A ticket's path
 
-See [AGENTS.md](../../AGENTS.md) for the agent workflow and [merge policy](../../.github/merge-policy.yml) for merge rules. To build the factory in a new repository, see [SETUP.md](SETUP.md).
+```mermaid
+flowchart LR
+  T["Filed<br/>status:triage"] -->|"a person plans and routes it"| R["status:ready"]
+  T -.->|"too vague"| G["status:needs-grilling"] -.-> T
+  R -->|"route:agent: the dispatcher assigns Copilot"| P["status:in-progress<br/>Copilot builds a draft"]
+  R -->|"route:human"| H["A person builds it<br/>with Claude Code"]
+  P -->|"mark-ready"| V["status:in-review<br/>the reviewer reviews"]
+  H --> V
+  V -->|"changes needed: Copilot fixes, at most 3 rounds"| P
+  V -->|"passes"| M{"merge gate"}
+  M -->|"tier 0, after the hold"| D["merged by the factory"]
+  M -->|"tier 1"| N["needs-person:<br/>a person merges"]
+```
+
+1. **Triage** (`status:triage`). A person reads the ticket, makes sure it has acceptance criteria, files in scope and a risk tier, and routes it: `route:agent` or `route:human`. One that is too vague to build goes to `status:needs-grilling` for a planning session.
+2. **Ready** (`status:ready`). For a `route:agent` ticket, the dispatcher assigns the Copilot cloud agent and moves it to `status:in-progress`. A `route:human` ticket is worked by a person with Claude Code.
+3. **In progress.** Copilot opens a draft pull request and builds it. Copilot never marks its own draft ready, so `mark-ready` does that when Copilot finishes, and moves the ticket to `status:in-review`.
+4. **In review** (`status:in-review`). The factory's reviewer reviews every pull request against the ticket. If it needs changes, it opens review threads and Copilot is asked to fix them. After three rounds a person takes over.
+5. **Merge.** The merge gate decides who merges: the factory (**tier 0**) or a person (**tier 1**). Tier 0 is a pull request that closes a `risk:low` ticket (not a spike), with green checks, a passing review, no open thread, at most 400 changed lines, and no factory file (`.github/`, `.claude/`, `AGENTS.md`, `CLAUDE.md`) or path the merge policy reserves for a person. The gate posts a notice and waits 30 minutes, **the hold**, so anyone can add the `hold` label to stop it. Everything else gets `needs-person`, and a person merges it.
+
+A ticket that is stuck goes to `status:blocked` with a note on what it needs. The README's "Needs a person" search lists everything waiting on a person.
+
+## Labels
+
+| Label | Means | Set by |
+| --- | --- | --- |
+| `status:triage` | Filed; no person has reviewed it yet | the issue form |
+| `status:needs-grilling` | Needs a planning session before it can be built | a person |
+| `status:ready` | Planned and routed; can be started | a person |
+| `status:in-progress` | Being built | the dispatcher, or a person |
+| `status:in-review` | Its pull request is in review | mark-ready, or a person |
+| `status:blocked` | Stopped; needs a decision from a person | an agent or a person |
+| `route:agent` / `route:human` | Who builds it: Copilot, or a person locally | a person at triage |
+| `risk:low` / `risk:medium` / `risk:high` | The risk tier; only `risk:low` can merge without a person | a person at triage |
+| `type:feature` | A parent issue whose sub-issues are built, not it | a person |
+| `type:spike` | Exploration only; its pull request never merges | a person |
+| `track:product` / `track:factory` | Work on the product, or on the factory itself | whoever files it |
+| `origin:agent` | Filed by an agent that found it while working on something else | an agent |
+| `needs-person` | On a pull request: the merge gate wants a person | the merge gate |
+| `hold` | On a pull request: stops an automatic merge | anyone |
+
+A closed ticket has no `status:` label; the factory removes it.
+
+## Where the factory lives
+
+The factory's logic lives in one place, the factory repository: the workflows (`.github/workflows/factory-*.yml`), the skills (`.github/skills/`) and the scripts. Its `stable` branch is what every factory repository runs. Each factory repository has only short callers that run the factory repository's workflows at `stable`, and the skills, which the skills sync copies in because Copilot reads them from the repository. A person releases a change to every repository at once by running **Promote to stable** in the factory repository.
+
+Each repository keeps its own settings and documents: this page, `AGENTS.md`, the merge policy, `CODEOWNERS` and the templates.
 
 ## How the factory improves itself
 
-Every Monday the setup check (06:23 UTC) opens an issue if anything has drifted or broken, and the weekly digest (07:07 UTC) opens one issue with the week's record. The record covers:
+Every Monday the setup check opens an issue if anything has drifted or broken, and the weekly digest writes one issue with the week's record. The digest starts with the numbers the factory is judged by, counted over the agents' pull requests: how many merged, how many with no person stepping in, hours from a ticket becoming ready to its merge, and reverts of pull requests the reviewer passed. It then lists what merged, what was closed or sent back, where a person stepped in, and what waits on a person.
 
-- what merged and how the reviewer judged it;
-- what was closed without merging;
-- CI red on the first push;
-- what was sent back;
-- how often people overruled the reviewer;
-- where a person stepped in, and reverts.
+A person reads the digest and files at most three changes with the **Factory improvement** issue form. Each names the failure and its evidence, the part that failed, where the change goes (a check first, AGENTS.md last), a case that reproduces it, and the number it should move. Next week's digest closes this week's.
 
-A person reads the digest and files at most three changes with the **Factory improvement** issue form. Each change names the failure mode and its evidence, the part that failed, and where the change goes (a check first, AGENTS.md last). It also names a case that reproduces the failure, and the number it should move. Each improvement is then built like any other ticket. Next week's digest closes this week's.
-
-A step or workflow that works around GitHub or Copilot behaviour needs an entry in [github-quirks.md](github-quirks.md) with its evidence: a GitHub Docs page, or runs and pull requests where it happened. Without evidence it goes, or gets a test first.
+**The factory changes only for a reason it has seen** (from 1 December 2026). A change to the factory needs a real ticket or the digest to show it is needed: a failure, a person stepping in, a revert. Ideas without that wait until the product's tickets show them. A step or workflow that works around GitHub or Copilot behaviour also needs an entry in [github-quirks.md](github-quirks.md) with its evidence: a GitHub Docs page, or runs and pull requests where it happened. Without evidence it goes, or gets a test first.
