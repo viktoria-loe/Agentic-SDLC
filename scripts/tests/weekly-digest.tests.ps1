@@ -1,0 +1,90 @@
+#Requires -Version 7
+<#
+.SYNOPSIS
+Tests the decisions in scripts/weekly-digest.ps1 without calling GitHub.
+
+.DESCRIPTION
+Loads the script's functions from its syntax tree (so nothing in it runs) and
+checks what the digest says about a week, given pull requests shaped like
+GitHub's GraphQL answer. Each check prints PASS or throws with FAIL.
+
+.EXAMPLE
+pwsh ./scripts/tests/weekly-digest.tests.ps1
+#>
+$ErrorActionPreference = "Stop"
+
+$root = Resolve-Path (Join-Path $PSScriptRoot "../..")
+$errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $root "scripts/weekly-digest.ps1"), [ref]$null, [ref]$errors)
+if ($errors) { throw "FAIL parse errors: $($errors -join '; ')" }
+$functions = $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)
+foreach ($f in $functions) { . ([scriptblock]::Create($f.Extent.Text)) }
+Write-Host "PASS parses, $($functions.Count) functions"
+
+function Expect($actual, $wanted, [string]$what) {
+    if ((ConvertTo-Json @($actual) -Compress) -ne (ConvertTo-Json @($wanted) -Compress)) { throw "FAIL ${what}: got $(ConvertTo-Json @($actual) -Compress), wanted $(ConvertTo-Json @($wanted) -Compress)" }
+}
+
+# --- The reviewer's rounds ------------------------------------------------------------
+
+$sentBackThenPass = "**Factory review · round 1 · changes needed** · abc", "**Factory review · round 2 · pass** · def", "Fixed in def"
+$r = Get-ReviewRounds $sentBackThenPass
+Expect @($r.Rounds, $r.SentBack, $r.Final) @(2, $true, "pass") "sent back, then passed"
+$r = Get-ReviewRounds @("**Factory review · round 1 · pass** · abc")
+Expect @($r.Rounds, $r.SentBack, $r.Final) @(1, $false, "pass") "passed first time"
+$r = Get-ReviewRounds @("**Factory review · round 1 · changes needed** · abc")
+Expect @($r.Rounds, $r.SentBack, $r.Final) @(1, $true, "changes needed") "merged with changes still needed"
+$r = Get-ReviewRounds @()
+Expect @($r.Rounds, $r.Final) @(0, "") "not reviewed (a skills sync)"
+# Read through a console that is not UTF-8, the header's middle dot arrives as other characters.
+$r = Get-ReviewRounds @("**Factory review Â· round 1 Â· changes needed** Â· abc", "**Factory review ? round 2 ? pass** ? def")
+Expect @($r.Rounds, $r.SentBack, $r.Final) @(2, $true, "pass") "a header whose separator was garbled"
+Write-Host "PASS review rounds: how many, whether sent back, and the last verdict"
+
+# --- Findings, threads and merges --------------------------------------------------------
+
+Expect (Get-FindingCategory "**[scope]** This PR adds a new workflow...") "scope" "a scope finding"
+Expect (Get-FindingCategory "**[criterion]** _Applies to the whole file._ No evidence...") "criterion" "a criterion finding"
+Expect (Get-FindingCategory "Consider renaming this variable.") "other" "a thread from another reviewer"
+
+$byPerson = [pscustomobject]@{ resolvedBy = [pscustomobject]@{ __typename = "User"; login = "owner" }; comments = [pscustomobject]@{ nodes = @() } }
+$byReviewer = [pscustomobject]@{ resolvedBy = [pscustomobject]@{ __typename = "Bot"; login = "agentic-sdlc-reviewer" }; comments = [pscustomobject]@{ nodes = @() } }
+$open = [pscustomobject]@{ resolvedBy = $null; comments = [pscustomobject]@{ nodes = @() } }
+Expect @((Test-PersonResolved $byPerson), (Test-PersonResolved $byReviewer), (Test-PersonResolved $open)) @($true, $false, $false) "who resolved a thread"
+
+$wontFix = [pscustomobject]@{ comments = [pscustomobject]@{ nodes = @([pscustomobject]@{ body = "**[test]** missing" }, [pscustomobject]@{ body = "Won't fix: the ticket says no tests." }) } }
+$fixed = [pscustomobject]@{ comments = [pscustomobject]@{ nodes = @([pscustomobject]@{ body = "**[test]** missing" }, [pscustomobject]@{ body = "Fixed in abc." }) } }
+Expect @((Test-WontFix $wontFix), (Test-WontFix $fixed)) @($true, $false) "a won't-fix answer"
+
+Expect (Get-HoursToMerge "2026-12-01T10:00:00Z" "2026-12-01T09:00:00Z" "2026-12-01T12:30:00Z") 2.5 "hours from ready, when it was a draft"
+Expect (Get-HoursToMerge $null "2026-12-01T09:00:00Z" "2026-12-01T09:45:00Z") 0.8 "hours from opening, when it never was a draft"
+Expect @((Test-Revert "Revert `"Add a thing`""), (Test-Revert "Add a thing")) @($true, $false) "a reverted merge"
+Write-Host "PASS findings by category, who resolved a thread, won't-fix answers, hours to merge and reverts"
+
+# --- The digest itself -----------------------------------------------------------------
+
+$week = [pscustomobject]@{
+    Repo     = "acme/factory"; From = "2026-11-24"; To = "2026-12-01"
+    Merged   = @(
+        [pscustomobject]@{ Number = 74; Title = "Weekly setup check"; Url = "u74"; MergedByGate = $false; Hours = 3.2; Rounds = 2; SentBack = $true; Final = "pass"; Findings = @("scope"); PersonResolved = 0; WontFix = 0; Revert = $false }
+        [pscustomobject]@{ Number = 69; Title = "Sync skills"; Url = "u69"; MergedByGate = $true; Hours = 0.6; Rounds = 0; SentBack = $false; Final = ""; Findings = @(); PersonResolved = 0; WontFix = 0; Revert = $false }
+        [pscustomobject]@{ Number = 12; Title = "Bring in the check"; Url = "u12"; MergedByGate = $false; Hours = 1.0; Rounds = 1; SentBack = $true; Final = "changes needed"; Findings = @("criterion", "criterion"); PersonResolved = 2; WontFix = 0; Revert = $false }
+    )
+    Waiting  = @([pscustomobject]@{ Number = 30; Title = "Old reviewer"; Url = "u30"; Why = "needs-person" })
+    Setup    = "Nothing failed (run 1 December)"
+}
+$md = Format-Digest $week
+foreach ($want in @(
+        "# Factory digest: acme/factory, 2026-11-24 to 2026-12-01",
+        "3 pull requests merged (1 by the merge gate, 2 by a person)",
+        "2 sent back by the reviewer",
+        "2 review threads resolved by a person",
+        "[#74](u74)", "pass after 2 rounds", "not reviewed", "merged with changes needed",
+        "criterion 2", "scope 1",
+        "[#30](u30)", "needs-person",
+        "Nothing failed (run 1 December)",
+        "Pick one to three changes")) {
+    if (-not $md.Contains($want)) { throw "FAIL the digest lacks '$want':`n$md" }
+}
+if ($md -notmatch "## Reverts\s+None\.") { throw "FAIL a week with no reverts should say None.`n$md" }
+Write-Host "PASS the digest: headline numbers, the merged table, sent back, findings, waiting on a person, reverts, the setup check and the prompt for the review"
