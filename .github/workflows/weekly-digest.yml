@@ -53,7 +53,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          title="Factory digest: week to $(date -u +%Y-%m-%d)"
+          # The week's Monday names it, so every run in the same week finds the same issue.
+          monday=$(date -u -d "-$(( $(date -u +%u) - 1 )) days" +%Y-%m-%d)
+          title="Factory digest: week of $monday"
           printf '%s\n\n<!-- weekly-digest -->\n' "$(cat digest.md)" > body.md
           issue=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 50 --json number,title \
             --jq "map(select(.title == \"$title\")) | .[0].number // empty")
