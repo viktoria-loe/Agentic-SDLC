@@ -118,7 +118,7 @@ foreach ($want in @(
         "criterion 2", "scope 1",
         "[#30](u30)", "needs-person",
         "Nothing failed (run 1 December)",
-        "Pick one to three changes",
+        "Pick at most three changes", "Factory improvement",
         "1 closed without merging", "## Closed without merging", "[#48](u48) Gate notice: closed by owner: Folded into #49.",
         "1 with CI red on the first push", "## CI red on the first push",
         "## The reviewer and people", "People overruled or took over 2 of the reviewer's 5 threads (40%)")) {

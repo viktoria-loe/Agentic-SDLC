@@ -24,7 +24,7 @@ body:
       description: How many times it was seen, and links to the first failure in each case, not the later symptom.
       placeholder: |
         Seen 2 times this week, 3 in all:
-        - viktoria-loe/ai-bids-agentic-sdlc#12: goals ticked with no hash or check output
+        - #12: goals ticked with no hash or check output
         - ...
     validations:
       required: true
