@@ -46,6 +46,7 @@ jobs:
         run: |
           ./scripts/weekly-digest.ps1 -Repo $env:GITHUB_REPOSITORY -Days ([int]$env:DAYS) | Set-Content -Path digest.md -Encoding utf8NoBOM
           Get-Content digest.md >> $env:GITHUB_STEP_SUMMARY
+          Get-Content digest.md -TotalCount 3   # the headline, in the log too
 
       - name: Open or update the week's digest issue
         if: github.event_name != 'pull_request'
