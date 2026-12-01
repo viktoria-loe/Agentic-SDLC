@@ -1,0 +1,131 @@
+name: Factory improvement
+description: One change to the factory itself, from a failure seen in the weekly digest or a pull request. It is also the ticket the change is built against.
+title: "[improve] "
+labels: ["status:triage", "track:factory"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Write down what was seen, how often, and which part failed, then the one change and how we will know it worked. Pick at most three a week, most frequent and most severe first. The weekly digest's last section says where to look.
+
+        Where a change goes, in this order: a check or workflow that catches it; then the reviewer's skill (`review-pr`); then a skill's gotchas; and AGENTS.md only as a pointer. If the model itself is the limit, the change is to route that work to a person, split the ticket, or accept it.
+  - type: input
+    id: mode
+    attributes:
+      label: Failure mode
+      description: A short name for what went wrong, in your own words, the same each time it recurs.
+      placeholder: "goal ticked without evidence"
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: How many times it was seen, and links to the first failure in each case, not the later symptom.
+      placeholder: |
+        Seen 2 times this week, 3 in all:
+        - viktoria-loe/ai-bids-agentic-sdlc#12: goals ticked with no hash or check output
+        - ...
+    validations:
+      required: true
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      options:
+        - "Low: costs a review round"
+        - "Medium: needed a person to step in"
+        - "High: merged wrong, reverted, or could have"
+    validations:
+      required: true
+  - type: dropdown
+    id: part
+    attributes:
+      label: The part that failed
+      options:
+        - The ticket or plan
+        - The builder agent
+        - The reviewer agent
+        - The factory's workflows or scripts
+        - A person
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where the change goes
+      options:
+        - A check or workflow
+        - The reviewer's skill
+        - A skill's gotchas
+        - An AGENTS.md pointer
+        - Route to a person, split the ticket, or accept
+    validations:
+      required: true
+  - type: dropdown
+    id: type
+    attributes:
+      label: Type
+      options:
+        - Prevent
+        - Detect
+        - Retire (narrow or remove a rule that is noisy)
+    validations:
+      required: true
+  - type: textarea
+    id: change
+    attributes:
+      label: The change
+      description: The exact file and edit.
+    validations:
+      required: true
+  - type: textarea
+    id: case
+    attributes:
+      label: A case that reproduces it
+      description: A test, a fixture, a known pull request to replay, or a check that fails today and passes after the change.
+    validations:
+      required: true
+  - type: textarea
+    id: measure
+    attributes:
+      label: How we will know
+      description: The count it should move (usually this failure mode's count in the digest), a counter-metric that must not get worse, and when to judge it (two to four weeks).
+      placeholder: |
+        Moves: "goal ticked without evidence", 2 a week to 0
+        Counter-metric: reviewer threads people take over stays under 10%
+        Judge on: the digest of the week of ...
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: One line each, checkable by a test, a check or a short manual step. The pull request is held to these.
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Files in scope
+    validations:
+      required: true
+  - type: dropdown
+    id: risk
+    attributes:
+      label: Suggested risk tier
+      options:
+        - low
+        - medium
+        - high
+    validations:
+      required: true
+  - type: dropdown
+    id: route
+    attributes:
+      label: Suggested route
+      options:
+        - agent
+        - human
+    validations:
+      required: true
