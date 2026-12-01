@@ -2,7 +2,7 @@
 # the factory repositories those scripts make do not get it.
 #
 # The functions read these from the script that loads them: $gh, $Cmdlet (that script's
-# $PSCmdlet, for -WhatIf), $ReferenceOnlyFiles, $SourceFactory, $PropertyName, $RulesetName,
+# $PSCmdlet, for -WhatIf), $SourceFactory, $PropertyName, $RulesetName,
 # $GitHubActionsAppId and $NoSecurityAddOns.
 # Temporary files carry -WhatIf:$false, so a -WhatIf run can still read from the API.
 
@@ -150,23 +150,6 @@ function Get-RulesetBody([switch]$Organisation) {
     }
 }
 
-function Remove-ReferenceOnlyFiles([string]$Dir) {
-    # The setup guide, the quirks register, the setup scripts and their tests stay in the reference repository: a copy goes
-    # stale as soon as the reference changes, so the factory README links the reference's.
-    foreach ($file in $ReferenceOnlyFiles) {
-        $path = Join-Path $Dir $file
-        if (Test-Path $path) { Remove-Item -Force $path }
-    }
-    $readme = Join-Path $Dir "docs/factory/README.md"
-    $text = Get-Content -Raw $readme
-    if (-not $text.Contains("](SETUP.md)")) { throw "docs/factory/README.md no longer links SETUP.md; update Remove-ReferenceOnlyFiles." }
-    foreach ($file in $ReferenceOnlyFiles | Where-Object { $_ -like "docs/factory/*" }) {
-        $name = Split-Path -Leaf $file
-        $text = $text.Replace("]($name)", "](https://github.com/$SourceFactory/blob/master/$file)")
-    }
-    Set-Content -Path $readme -Value $text -NoNewline -Encoding utf8NoBOM
-}
-
 function Get-UnregisteredWorkflows([string]$FullName, [string]$Branch = "master") {
     $WhatIfPreference = $false  # reads only
     # The workflow files on the default branch that GitHub Actions does not list as workflows.
@@ -178,7 +161,7 @@ function Get-UnregisteredWorkflows([string]$FullName, [string]$Branch = "master"
 
 function Register-Workflows([string]$FullName, [string]$Branch = "master") {
     # GitHub does not register the workflows in a repository's first commit, and both a repository made from
-    # a template and the skills repository get them in their first commit. A commit on the default branch that
+    # a template and the factory repository get them in their first commit. A commit on the default branch that
     # changes them registers them (found 30 November on ai-bids-agentic-sdlc). It has to come before a ruleset
     # applies, which blocks pushes.
     $missing = Get-UnregisteredWorkflows $FullName $Branch

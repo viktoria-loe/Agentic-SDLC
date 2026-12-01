@@ -1,0 +1,174 @@
+# The skills sync, reusable: skills-sync.yml calls it in every factory
+# repository. It copies the factory repository's .github/skills/ at stable (the
+# repository this file comes from, job.workflow_repository) into this
+# repository's .github/skills/, records the release in
+# .github/skills/SKILLS_RELEASE, and opens or updates one pull request on the
+# branch factory/skills-sync. The merge gate merges it after its hold, once it
+# has checked the files are exactly stable. In the factory repository itself it
+# does nothing: its .github/skills/ is the source.
+#
+# The factory App reads the factory repository, which may be private. The pull
+# request is pushed and opened with COPILOT_ASSIGN_TOKEN, a person's token: the
+# workflow's own token would start none of its checks, and the factory App,
+# which approves and merges, cannot approve a pull request it opened
+# (docs/factory/github-quirks.md).
+name: Skills sync (factory)
+
+on:
+  workflow_call:
+    inputs:
+      FACTORY_APP_CLIENT_ID:
+        type: string
+        required: true
+    secrets:
+      FACTORY_APP_PRIVATE_KEY:
+        required: true
+      COPILOT_ASSIGN_TOKEN:
+        required: true
+
+permissions: {}
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      BRANCH: factory/skills-sync
+      BASE: ${{ github.event.repository.default_branch }}
+      FACTORY: ${{ job.workflow_repository }}
+      GH_TOKEN: ${{ secrets.COPILOT_ASSIGN_TOKEN }}
+    steps:
+      - name: Name the factory repository
+        id: factory
+        run: |
+          if [ -z "$FACTORY" ]; then echo "::error::job.workflow_repository is empty"; exit 1; fi
+          if [ "$FACTORY" = "$GITHUB_REPOSITORY" ]; then
+            echo "This is the factory repository: its .github/skills/ is the source; nothing to sync."
+            echo "source=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "owner=${FACTORY%%/*}" >> "$GITHUB_OUTPUT"
+          echo "name=${FACTORY#*/}" >> "$GITHUB_OUTPUT"
+
+      - name: Get a token to read the factory repository
+        id: factory-token
+        if: steps.factory.outputs.source != 'true'
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ inputs.FACTORY_APP_CLIENT_ID }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          owner: ${{ steps.factory.outputs.owner }}
+          repositories: ${{ steps.factory.outputs.name }}
+          permission-contents: read
+
+      - name: Check out the repository
+        if: steps.factory.outputs.source != 'true'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          token: ${{ secrets.COPILOT_ASSIGN_TOKEN }} # to push the sync branch
+
+      - name: Check out the factory at stable
+        if: steps.factory.outputs.source != 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: stable
+          token: ${{ steps.factory-token.outputs.token }}
+          path: .factory-stable
+          sparse-checkout: .github/skills
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Copy the skills and open or update the pull request
+        if: steps.factory.outputs.source != 'true'
+        run: |
+          release=$(git -C .factory-stable rev-parse HEAD)
+          previous=$(cat .github/skills/SKILLS_RELEASE 2>/dev/null || true)
+          if [ -n "$previous" ] && git -C .factory-stable cat-file -e "$previous^{commit}" 2>/dev/null; then
+            changes=$(git -C .factory-stable log --format='- %h %s' "$previous..$release" -- .github/skills)
+          else
+            changes=$(git -C .factory-stable log -5 --format='- %h %s' "$release" -- .github/skills)
+          fi
+
+          rm -rf .github/skills
+          mkdir -p .github/skills
+          cp -r .factory-stable/.github/skills/. .github/skills/
+          echo "$release" > .github/skills/SKILLS_RELEASE
+          rm -rf .factory-stable
+
+          if [ -z "$(git status --porcelain -- .github/skills)" ]; then
+            echo "Already at $FACTORY@${release:0:7}; nothing to sync."
+            exit 0
+          fi
+
+          # An open sync pull request at this release stays as it is, so its
+          # review and hold are not restarted every hour.
+          if git fetch --quiet origin "$BRANCH" 2>/dev/null &&
+             [ "$(git show "origin/$BRANCH:.github/skills/SKILLS_RELEASE" 2>/dev/null)" = "$release" ] &&
+             [ -n "$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq '.[0].number // empty')" ]; then
+            echo "The sync pull request is already at ${release:0:7}."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch --quiet -c "$BRANCH"
+          git add -A .github/skills
+          git commit --quiet -m "Sync skills to $FACTORY@${release:0:7}"
+          git push --quiet --force origin "$BRANCH"
+
+          body=$(cat <<EOF
+          No ticket: the factory's skills sync.
+
+          Copies \`.github/skills/\` from [$FACTORY@${release:0:7}](https://github.com/$FACTORY/tree/$release/.github/skills), the commit \`stable\` points to, into this repository's \`.github/skills/\`.
+
+          ## Goals
+
+          - [x] \`.github/skills/\` is exactly the factory's \`.github/skills/\` at \`stable\` ($release), recorded in \`.github/skills/SKILLS_RELEASE\`
+
+          ## Scope
+
+          - \`.github/skills/\` only
+
+          ## Risks
+
+          Skills change how every agent works. A person approved them by promoting them to \`stable\`; the merge gate checks these files are exactly that commit before it merges.
+
+          ## Rollback
+
+          Promote an earlier commit to \`stable\` in $FACTORY with allow-rollback; the next sync brings it here.
+
+          ## Decisions
+
+          None.
+
+          ## Evidence
+
+          Changes to the skills since the last sync (${previous:0:7}):
+
+          ${changes:-- none listed}
+
+          ## Scope added
+
+          None.
+
+          ## Handoff
+
+          Opened by the skills sync. Add the \`hold\` label to stop the automatic merge.
+
+          <!-- factory-notes:start -->
+          <!-- factory-notes:end -->
+          EOF
+          )
+          body=$(printf '%s\n' "$body" | sed 's/^          //')
+          # An open sync pull request moving to a newer release gets the new title as
+          # well as the new body, so it never names a release it no longer holds.
+          title="Sync skills to $FACTORY@${release:0:7}"
+          pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$pr" ]; then
+            gh pr edit "$pr" --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+            echo "Updated #$pr to ${release:0:7}"
+          else
+            gh pr create --repo "$GITHUB_REPOSITORY" --base "$BASE" --head "$BRANCH" --title "$title" --body "$body"
+          fi

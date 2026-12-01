@@ -32,16 +32,15 @@ foreach ($path in (Join-Path $root "scripts/setup-common.ps1"), $scriptPath) {
 foreach ($f in $functions) { . ([scriptblock]::Create($f.Extent.Text)) }
 Write-Host "PASS parses, $($functions.Count) functions"
 
-# The script's settings, as its param block and top lines would set them for -Org phoenix -ProjectNumber 3.
+# The script's settings, as its param block and top lines would set them for -Org phoenix.
 $gh = (Get-Command gh -ErrorAction SilentlyContinue)?.Source ?? "C:\Program Files\GitHub CLI\gh.exe"
-$Org = "phoenix"; $Team = "factory-owners"; $SkillsRepo = "agentic-skills"; $TemplateRepo = "factory-template"
-$SourceFactory = "viktoria-loe/Agentic-SDLC"; $SourceSkills = "viktoria-loe/agentic-skills"; $SourceOwner = "viktoria-loe"
+$Org = "phoenix"; $Team = "factory-owners"; $FactoryRepo = "factory"; $TemplateRepo = "factory-template"
+$SourceFactory = "viktoria-loe/Agentic-SDLC"; $SourceOwner = "viktoria-loe"
 $PropertyName = "factory"; $RulesetName = "factory default branch"; $GitHubActionsAppId = 15368
 $Secrets = "FACTORY_APP_PRIVATE_KEY", "REVIEWER_APP_PRIVATE_KEY", "COPILOT_ASSIGN_TOKEN", "COPILOT_REVIEW_TOKEN"
 $Variables = "FACTORY_APP_CLIENT_ID", "REVIEWER_APP_CLIENT_ID", "REVIEWER_APP_SLUG"
-$ProjectNumber = 3
 # Taken from the script itself, so the test checks the values the script really uses.
-foreach ($name in "ReferenceOnlyFiles", "SkillsMainRuleset", "SkillsStableRuleset") {
+foreach ($name in "StableRuleset", "Secrets") {
     $assignment = $ast.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and $_.Left.VariablePath.UserPath -eq $name }
     if (-not $assignment) { throw "FAIL setup-org.ps1 no longer sets `$$name" }
     . ([scriptblock]::Create($assignment.Extent.Text))
@@ -80,67 +79,80 @@ $checks = @(($lean.rules | Where-Object type -EQ required_status_checks).paramet
 if ("code_scanning" -in @($lean.rules.type) -or "dependency-review" -in $checks -or $checks -notcontains "pr-shape") { throw "FAIL -NoSecurityAddOns kept a paid check" }
 Write-Host "PASS -NoSecurityAddOns drops CodeQL and dependency review, keeps pr-shape"
 
-# --- 1b. The skills repository's rulesets --------------------------------------
+# --- 1b. The factory repository's stable ruleset ------------------------------
 
 $PromoteAppId = 0
-$skills = Get-SkillsRulesetBodies
-$main = $skills | Where-Object { $_.conditions.ref_name.include -contains "refs/heads/main" }
-$stable = $skills | Where-Object { $_.conditions.ref_name.include -contains "refs/heads/stable" }
-if (-not $main -or -not $stable) { throw "FAIL expected one ruleset for main and one for stable" }
-if ($Offline) { Write-Host "SKIP skills main ruleset compared with the live one (-Offline)" }
-else {
-    $live = Invoke-GhApi "repos/viktoria-loe/agentic-skills/rulesets/28406824"
-    $a = & $normalise $live.rules; $b = & $normalise ($main | ConvertTo-Json -Depth 20 | ConvertFrom-Json -Depth 20).rules
-    if ($a -ne $b) { throw "FAIL skills main rules differ from the live ruleset`nLIVE:`n$a`nOURS:`n$b" }
-    if ((ConvertTo-SortedJson @($live.bypass_actors)) -ne (ConvertTo-SortedJson @($main.bypass_actors))) { throw "FAIL skills main bypass differs" }
-    Write-Host "PASS skills main ruleset matches the live one on viktoria-loe/agentic-skills"
-}
+$stable = Get-StableRulesetBody
+if ($stable.conditions.ref_name.include -notcontains "refs/heads/stable") { throw "FAIL the ruleset is not on stable" }
 if ((@($stable.rules.type) -join ",") -ne "deletion" -or @($stable.bypass_actors).Count) { throw "FAIL without a promote App, stable should only be kept from deletion: $(@($stable.rules.type) -join ',')" }
 Write-Host "PASS without a promote App, stable is only kept from deletion"
 
 $PromoteAppId = 4242
-$stable = Get-SkillsRulesetBodies | Where-Object { $_.conditions.ref_name.include -contains "refs/heads/stable" }
+$stable = Get-StableRulesetBody
 if ((@($stable.rules.type | Sort-Object) -join ",") -ne "deletion,non_fast_forward,update") { throw "FAIL locked stable rules: $(@($stable.rules.type) -join ',')" }
 $bypass = @($stable.bypass_actors)
 if ($bypass.Count -ne 1 -or $bypass[0].actor_type -ne "Integration" -or $bypass[0].actor_id -ne 4242 -or $bypass[0].bypass_mode -ne "always") { throw "FAIL locked stable bypass: $(ConvertTo-Json $bypass -Compress)" }
 Write-Host "PASS with a promote App, stable is locked and only that App may move it"
 $PromoteAppId = 0
 
-# --- 2. The template's files, on a copy of this repository -------------------
+# --- 2. The workflows: each factory workflow has a caller ---------------------
+
+$workflows = Join-Path $root ".github/workflows"
+$reusable = @(Get-ChildItem $workflows -Filter "factory-*.yml" | ForEach-Object Name)
+$called = @(Get-ChildItem $workflows -Filter *.yml | ForEach-Object {
+        [regex]::Matches((Get-Content -Raw $_.FullName), 'uses: \./\.github/workflows/(factory-[\w-]+\.yml)') | ForEach-Object { $_.Groups[1].Value } } | Sort-Object -Unique)
+$uncalled = @($reusable | Where-Object { $_ -notin $called })
+$missing = @($called | Where-Object { $_ -notin $reusable })
+if ($uncalled -or $missing) { throw "FAIL reusable workflows without a caller: $($uncalled -join ', '); callers of missing files: $($missing -join ', ')" }
+foreach ($name in $reusable) {
+    $text = Get-Content -Raw (Join-Path $workflows $name)
+    if ($text -notmatch '(?m)^on:\s*\n\s+workflow_call:') { throw "FAIL $name is not only a reusable workflow (on: workflow_call)" }
+    if ($text -match '(?m)^concurrency:') { throw "FAIL $name has a concurrency group; it belongs in its caller, or the two block each other" }
+    if ($text -match '\$\{\{\s*vars\.') { throw "FAIL $name reads vars; a called workflow gets them as inputs from its caller" }
+}
+Write-Host "PASS each of the $($reusable.Count) factory workflows is reusable only, has one caller, no concurrency group and no vars"
+
+# --- 3. The template's files, from a copy of this repository ------------------
 
 $copy = Join-Path ([IO.Path]::GetTempPath()) "setup-org-tests-$(Get-Random)"
-New-Item -ItemType Directory -Path $copy | Out-Null
+$template = Join-Path ([IO.Path]::GetTempPath()) "setup-org-template-$(Get-Random)"
+New-Item -ItemType Directory -Path $copy, $template | Out-Null
 try {
     Get-ChildItem -Force $root | Where-Object Name -NE ".git" | Copy-Item -Recurse -Destination $copy
 
-    $warnings = Edit-OwnerNames $copy 3>&1 | Where-Object { $_ -is [System.Management.Automation.WarningRecord] }
-    if ($warnings) { throw "FAIL the template still names the old owner outside the expected files: $warnings" }
-    $expect = @{
-        ".github/CODEOWNERS"                = "@phoenix/factory-owners"
-        ".github/merge-policy.yml"          = "phoenix/agentic-skills"
-        ".github/workflows/skills-sync.yml" = "phoenix/agentic-skills/.github/workflows/sync.yml@stable"
-        "scripts/setup-labels.ps1"          = "phoenix/factory-template"
-        "README.md"                         = "https://github.com/orgs/phoenix/projects/3"
-    }
-    foreach ($file in $expect.Keys) {
-        $text = Get-Content -Raw (Join-Path $copy $file)
-        if (-not $text.Contains($expect[$file])) { throw "FAIL $file lacks $($expect[$file])" }
-        if ($file -ne "README.md" -and $text.Contains("viktoria-loe")) { throw "FAIL $file still names viktoria-loe" }
-    }
-    if (-not (Get-Content -Raw (Join-Path $copy ".github/merge-policy.yml")).Contains("  - phoenix/factory-owners")) { throw "FAIL hold_notify" }
-    Write-Host "PASS owner names rewritten in 5 files"
+    $warnings = New-TemplateFiles $copy $template "phoenix/factory" 3>&1 | Where-Object { $_ -is [System.Management.Automation.WarningRecord] }
+    if ($warnings) { throw "FAIL the template still names the reference's owner: $warnings" }
+    $files = @(Get-ChildItem -Recurse -File $template | ForEach-Object { [IO.Path]::GetRelativePath($template, $_.FullName) -replace '\\', '/' })
 
-    Remove-ReferenceOnlyFiles $copy
-    foreach ($file in "docs/factory/SETUP.md", "docs/factory/github-quirks.md", "scripts/setup-org.ps1", "scripts/tests/setup-org.tests.ps1") { if (Test-Path (Join-Path $copy $file)) { throw "FAIL $file still in the template" } }
-    if (-not (Test-Path (Join-Path $copy "scripts/tests/review-publish.test.mjs"))) { throw "FAIL the reviewer's test was left out of the template" }
-    $readme = Get-Content -Raw (Join-Path $copy "docs/factory/README.md")
-    if (-not $readme.Contains("(https://github.com/viktoria-loe/Agentic-SDLC/blob/master/docs/factory/SETUP.md)") -or $readme.Contains("](SETUP.md)")) { throw "FAIL README link" }
-    if (-not $readme.Contains("(https://github.com/viktoria-loe/Agentic-SDLC/blob/master/docs/factory/github-quirks.md)") -or $readme.Contains("](github-quirks.md)")) { throw "FAIL README quirks link" }
-    Write-Host "PASS template drops SETUP.md, the quirks register, setup-org.ps1 and its tests, keeps the reviewer's test, README links the reference's guide and register"
+    foreach ($want in "AGENTS.md", ".github/CODEOWNERS", ".github/merge-policy.yml", ".github/workflows/pr-shape.yml", ".github/workflows/dependency-review.yml",
+        ".github/workflows/review.yml", ".github/workflows/merge-gate.yml", ".github/workflows/skills-sync.yml", ".github/ISSUE_TEMPLATE/agent-task.yml", "docs/factory/README.md") {
+        if ($want -notin $files) { throw "FAIL the template lacks $want" }
+    }
+    $leaked = @($files | Where-Object { $_ -match '^\.github/workflows/factory-|^\.github/workflows/(tests|promote)\.yml$|^\.github/skills/|^\.github/\.claude-plugin/|^\.claude-plugin/|^scripts/|^docs/factory/(SETUP|github-quirks)\.md$' })
+    if ($leaked) { throw "FAIL the template carries the factory's own files: $($leaked -join ', ')" }
+    Write-Host "PASS template: its own settings and documents, the two required checks and the callers; no logic, skills, scripts or guide ($($files.Count) files)"
+
+    $callers = @($files | Where-Object { $_ -like ".github/workflows/*" -and $_ -notmatch 'pr-shape|dependency-review' })
+    foreach ($file in $callers) {
+        $text = Get-Content -Raw (Join-Path $template $file)
+        if ($text -match 'uses: \./') { throw "FAIL $file still calls a local workflow" }
+        if ($text -notmatch 'uses: phoenix/factory/\.github/workflows/factory-[\w-]+\.yml@stable') { throw "FAIL $file does not call the factory repository at stable" }
+    }
+    Write-Host "PASS each of the $($callers.Count) callers calls phoenix/factory's workflow at stable"
+
+    $owners = Get-Content -Raw (Join-Path $template ".github/CODEOWNERS")
+    $policy = Get-Content -Raw (Join-Path $template ".github/merge-policy.yml")
+    if (-not $owners.Contains("@phoenix/factory-owners") -or $owners.Contains("viktoria-loe")) { throw "FAIL CODEOWNERS: $owners" }
+    if (-not $policy.Contains("  - phoenix/factory-owners") -or $policy.Contains("viktoria-loe")) { throw "FAIL hold_notify: $policy" }
+    $readme = Get-Content -Raw (Join-Path $template "docs/factory/README.md")
+    foreach ($name in "SETUP.md", "github-quirks.md") {
+        if (-not $readme.Contains("(https://github.com/phoenix/factory/blob/master/docs/factory/$name)") -or $readme.Contains("]($name)")) { throw "FAIL README link to $name" }
+    }
+    Write-Host "PASS the team is in CODEOWNERS and hold_notify, and the factory README links phoenix/factory's guide and register"
 }
-finally { Remove-Item -Recurse -Force $copy }
+finally { Remove-Item -Recurse -Force $copy, $template }
 
-# --- 3. Workflow registration: live read -------------------------------------
+# --- 4. Workflow registration: live read -------------------------------------
 
 if ($Offline) { Write-Host "SKIP live workflow read (-Offline)" }
 else {
@@ -150,7 +162,7 @@ else {
     Write-Host "PASS live: ai-bids-agentic-sdlc has no unregistered workflows"
 }
 
-# --- 4. The person-steps check (API mocked) ----------------------------------
+# --- 5. The person-steps check (API mocked) ----------------------------------
 
 function Invoke-GhApi { param([string]$Path, [string]$Method = "GET", $Body, [switch]$AllowNotFound)
     switch -Regex ($Path) {
@@ -172,7 +184,7 @@ try { Test-PersonSteps; throw "FAIL no error" } catch {
     Write-Host "PASS a non-owner is stopped"
 }
 
-# --- 5. Workflow registration (gh and git mocked) ----------------------------
+# --- 6. Workflow registration (gh and git mocked) ----------------------------
 
 $script:Cmdlet = [pscustomobject]@{}
 $Cmdlet | Add-Member ScriptMethod ShouldProcess { param($target, $action) $script:asked += "$target : $action"; return $script:allow }
@@ -233,52 +245,51 @@ if ($work -or $gitCalls.Count -or -not ($asked -match "4 unregistered")) { throw
 Write-Host "PASS -WhatIf: reports 4 unregistered, changes nothing"
 
 Reset-Mocks $false @("review.yml")
-Register-Workflows "phoenix/agentic-skills" "main" | Out-Null
+Register-Workflows "phoenix/factory" "main" | Out-Null
 $push = $gitCalls.Where({ $_ -contains "push" })[0]
-if ($push[-1] -ne "main:main") { throw "FAIL the skills repository registration pushed $($push[-1])" }
+if ($push[-1] -ne "main:main") { throw "FAIL a registration on main pushed $($push[-1])" }
 Remove-Item -Recurse -Force $work
-Write-Host "PASS the skills repository registers its workflows on main"
+Write-Host "PASS a repository whose default branch is not master registers its workflows there"
 
-# --- 6. Protecting the skills repository (API mocked) -------------------------
+# --- 7. Protecting the factory repository (API mocked) ------------------------
 
-function Reset-Protection([object[]]$existing, [string[]]$variables, [string[]]$secrets, [int]$appId, [bool]$allow = $true) {
-    $script:existing = $existing; $script:repoVariables = $variables; $script:repoSecrets = $secrets
+function Reset-Protection([object[]]$existing, [string[]]$variables, [string[]]$secrets, [int]$appId, [bool]$allow = $true, [string]$property = "true") {
+    $script:existing = $existing; $script:repoVariables = $variables; $script:repoSecrets = $secrets; $script:property = $property
     $script:PromoteAppId = $appId; $script:allow = $allow; $script:calls = @(); $script:asked = @()
 }
 function Invoke-GhApi { param([string]$Path, [string]$Method = "GET", $Body, [switch]$AllowNotFound)
     $script:calls += [pscustomobject]@{ Path = $Path; Method = $Method; Body = $Body }
     switch -Regex ($Path) {
         '^repos/[^/]+/[^/]+$' { return [pscustomobject]@{ full_name = $Path.Substring(6) } }
+        '^repos/.*/properties/values' { return @([pscustomobject]@{ property_name = "factory"; value = $script:property }) }
+        '^orgs/.*/properties/values' { return $null }
         'rulesets\?' { return @($script:existing) }
         'actions/variables' { return [pscustomobject]@{ variables = @($script:repoVariables | ForEach-Object { [pscustomobject]@{ name = $_ } }) } }
         'actions/secrets' { return [pscustomobject]@{ secrets = @($script:repoSecrets | ForEach-Object { [pscustomobject]@{ name = $_ } }) } }
         'rulesets' { return [pscustomobject]@{ id = 1 } }
         default { throw "FAIL unexpected API call $Method $Path" }
     } }
-$writes = { @($script:calls | Where-Object Method -In "POST", "PUT") }
+$writes = { @($script:calls | Where-Object Method -In "POST", "PUT", "PATCH") }
 
-Reset-Protection @() @() @() 0
-Set-SkillsProtection | Out-Null
+Reset-Protection @() @() @() 0 $true "false"
+Set-CentralProtection | Out-Null
 $w = & $writes
-if ($w.Count -ne 2 -or ($w.Method | Sort-Object -Unique) -ne "POST") { throw "FAIL expected two new rulesets, got $($w.Method -join ',') on $($w.Path -join ',')" }
-if ((@($w.Body.name) -join "|") -notmatch "main" -or (@($w.Body.name) -join "|") -notmatch "stable") { throw "FAIL ruleset names: $($w.Body.name)" }
-Write-Host "PASS new skills repository: creates the main and stable rulesets"
+if (($w.Method -join ",") -ne "PATCH,POST" -or $w[0].Body.properties[0].value -ne "true" -or $w[1].Body.name -ne $StableRuleset) { throw "FAIL expected factory set to true and a new stable ruleset, got $($w.Method -join ',') on $($w.Path -join ',')" }
+Write-Host "PASS new factory repository: factory set to true (the organisation ruleset covers master), the stable ruleset created"
 
-Reset-Protection @([pscustomobject]@{ id = 7; name = $SkillsMainRuleset }, [pscustomobject]@{ id = 8; name = $SkillsStableRuleset }) @("PROMOTE_APP_CLIENT_ID") @("PROMOTE_APP_PRIVATE_KEY") 4242
-Set-SkillsProtection | Out-Null
+Reset-Protection @([pscustomobject]@{ id = 8; name = $StableRuleset }) @("PROMOTE_APP_CLIENT_ID") @("PROMOTE_APP_PRIVATE_KEY") 4242
+Set-CentralProtection | Out-Null
 $w = & $writes
-if (($w.Method -join ",") -ne "PUT,PUT" -or ($w.Path -join ",") -notmatch "rulesets/7" -or ($w.Path -join ",") -notmatch "rulesets/8") { throw "FAIL expected both rulesets updated in place: $($w.Method -join ',') $($w.Path -join ',')" }
-$stableBody = ($w | Where-Object Path -Match "rulesets/8").Body
-if (@($stableBody.bypass_actors)[0].actor_id -ne 4242) { throw "FAIL stable not locked to the promote App" }
-Write-Host "PASS promote App set up: both rulesets updated in place, stable locked to the App"
+if (($w.Method -join ",") -ne "PUT" -or $w[0].Path -notmatch "rulesets/8" -or @($w[0].Body.bypass_actors)[0].actor_id -ne 4242) { throw "FAIL expected the stable ruleset updated in place and locked to the App: $($w.Method -join ',') $($w.Path -join ',')" }
+Write-Host "PASS promote App set up: the stable ruleset updated in place, locked to the App"
 
 Reset-Protection @() @() @("PROMOTE_APP_PRIVATE_KEY") 4242
-$warnings = Set-SkillsProtection 3>&1 | Where-Object { $_ -is [System.Management.Automation.WarningRecord] }
-$stableBody = (& $writes | Where-Object { $_.Body.name -eq $SkillsStableRuleset }).Body
+$warnings = Set-CentralProtection 3>&1 | Where-Object { $_ -is [System.Management.Automation.WarningRecord] }
+$stableBody = (& $writes | Where-Object { $_.Body.name -eq $StableRuleset }).Body
 if (-not ($warnings -match "PROMOTE_APP_CLIENT_ID") -or @($stableBody.bypass_actors).Count -or (@($stableBody.rules.type) -join ",") -ne "deletion") { throw "FAIL with the App's variable missing it should warn and only keep stable from deletion" }
 Write-Host "PASS promote App not set up in the repository: warns, and stable is only kept from deletion (promote keeps working)"
 
-Reset-Protection @() @() @() 0 $false
-Set-SkillsProtection | Out-Null
+Reset-Protection @() @() @() 0 $false "false"
+Set-CentralProtection | Out-Null
 if ((& $writes).Count -or -not ($asked -match "ruleset")) { throw "FAIL -WhatIf wrote or did not ask" }
-Write-Host "PASS -WhatIf: reports the rulesets, writes nothing"
+Write-Host "PASS -WhatIf: reports the property and the ruleset, writes nothing"

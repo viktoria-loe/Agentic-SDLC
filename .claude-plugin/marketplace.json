@@ -1,0 +1,12 @@
+{
+  "name": "agentic-sdlc",
+  "owner": { "name": "Agentic SDLC factory" },
+  "description": "The factory's skills, released on the stable branch",
+  "plugins": [
+    {
+      "name": "agentic-sdlc",
+      "source": "./.github",
+      "description": "The skills under .github/skills/: the same ones the factory's agents use"
+    }
+  ]
+}
