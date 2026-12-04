@@ -33,6 +33,9 @@ const ASK = [
   ['hides in a chain', 'cd repo && gh issue list && gh issue edit 30 --add-label status:ready'],
   ['uses the full path to gh', '"/c/Program Files/GitHub CLI/gh.exe" issue edit 30 --add-label status:ready'],
   ['uses gh.exe in PowerShell', "& 'C:\\Program Files\\GitHub CLI\\gh.exe' pr merge 38"],
+  ['puts -R before the command', 'gh -R o/r pr merge 38 --squash'],
+  ['puts --repo= before the command', 'gh --repo=o/r issue edit 30 --add-label status:ready'],
+  ['puts --repo before an API call', 'gh --repo o/r api -X PUT repos/o/r/pulls/38/merge'],
 ];
 
 const PASS = [

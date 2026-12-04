@@ -51,6 +51,8 @@ function mask(command) {
 }
 
 function fromGh(args, unmask) {
+  // gh takes -R/--repo before the command too: gh -R o/r pr merge 38.
+  while (/^(-R|--repo)(=.*)?$/.test(args[0] ?? '')) args = args.slice(/=/.test(args[0]) ? 1 : 2);
   const [group, action] = args;
   if (group === 'pr' && action === 'merge') return ask('this merges a pull request');
   if (group === 'issue' && action === 'close') return ask('this closes an issue');
