@@ -18,7 +18,7 @@ flowchart LR
   M -->|"tier 1"| N["needs-person:<br/>a person merges"]
 ```
 
-1. **Triage** (`status:triage`). A person reads the ticket, makes sure it has acceptance criteria, files in scope and a risk tier, and routes it: `route:agent` or `route:human`. One that is too vague to build goes to `status:needs-grilling` for a planning session.
+1. **Triage** (`status:triage`). A person reads the ticket, makes sure it has acceptance criteria, files in scope and a risk tier, and routes it: `route:agent` or `route:human`. One that is too vague to build goes to `status:needs-grilling` for a planning session. In Claude Code, the `triage` skill walks a person through the queue one ticket at a time: a card with the ticket's suggested labels, checks and a recommendation; labels set only on the person's yes; `status:ready` only once no blocker is open; and a triage record on each issue saying what was decided and why.
 2. **Ready** (`status:ready`). For a `route:agent` ticket, the dispatcher assigns the Copilot cloud agent and moves it to `status:in-progress`. A `route:human` ticket is worked by a person with Claude Code.
 3. **In progress.** Copilot opens a draft pull request and builds it. Copilot never marks its own draft ready, so `mark-ready` does that when Copilot finishes, and moves the ticket to `status:in-review`.
 4. **In review** (`status:in-review`). The factory's reviewer reviews every pull request against the ticket. If it needs changes, it opens review threads and Copilot is asked to fix them. After three rounds a person takes over.
