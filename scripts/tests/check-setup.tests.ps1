@@ -103,6 +103,24 @@ foreach ($want in "pull request", "stable", "promote.yml", "marketplace") {
 if (-not ((Test-FactoryRepository $masterRules $stableRules $workflows '{ "name": "x", "plugins": [] }') -match "plugin")) { throw "FAIL a marketplace with no plugins was not reported" }
 Write-Host "PASS the factory repository: master and stable protected, Promote to stable registered, its marketplace"
 
+# --- Solo or team: who approves, from merge-policy.yml's people ----------------------
+
+Assert-Equal (Get-PolicyPeople "mode: auto`npeople: solo        # solo | team`n") "solo" "people: solo"
+Assert-Equal (Get-PolicyPeople "mode: auto`npeople: team`n") "team" "people: team"
+Assert-Equal (Get-PolicyPeople "mode: auto`n") "team" "no people: line, read as team"
+Assert-Equal (Get-PolicyPeople $null) "team" "no merge policy, read as team"
+Assert-Equal (Get-PolicyPeople "people: duo`n") "duo" "an unknown value, kept so the check can name it"
+
+$teamRule = [pscustomobject]@{ type = "pull_request"; parameters = [pscustomobject]@{ require_code_owner_review = $true; require_last_push_approval = $true } }
+$soloRule = [pscustomobject]@{ type = "pull_request"; parameters = [pscustomobject]@{ require_code_owner_review = $false; require_last_push_approval = $false } }
+Assert-Equal (Test-PeopleRule @($teamRule) "team") @() "a team repository with a second person's approval"
+Assert-Equal (Test-PeopleRule @($soloRule) "solo") @() "a solo repository without it"
+if (-not ((Test-PeopleRule @($teamRule) "solo") -match "solo")) { throw "FAIL a solo repository that still asks for a second person was not reported" }
+if (-not ((Test-PeopleRule @($soloRule) "team") -match "team")) { throw "FAIL a team repository that asks for no second person was not reported" }
+if (-not ((Test-PeopleRule @($teamRule) "duo") -match "solo or team")) { throw "FAIL an unknown people value was not reported" }
+if (-not (Test-PeopleRule @() "team")) { throw "FAIL no pull request rule was not reported" }
+Write-Host "PASS solo or team: the ruleset's approvals match people: in merge-policy.yml, and a missing value is team"
+
 # --- The linked Project ------------------------------------------------------------
 
 Assert-Equal (Get-ProjectStatus @("Factory") $true) "PASS" "a linked Project"

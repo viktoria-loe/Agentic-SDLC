@@ -94,9 +94,13 @@ function Wait-ForBranch([string]$FullName, [string]$Branch) {
     throw "$FullName has no $Branch branch after two minutes"
 }
 
-function Get-RulesetBody([switch]$Organisation) {
+function Get-RulesetBody {
     # The default branch's rules, the same in both setups. In an organisation the ruleset belongs to the
     # organisation and applies where the custom property is true; on a personal account it is the repository's own.
+    # People (merge-policy.yml's people:): team asks a code owner other than the author to approve; solo, one
+    # person maintaining the repository, cannot approve their own pull requests, so it asks for no second person.
+    param([switch]$Organisation, [ValidateSet("solo", "team")] [string]$People = "team")
+    $second = $People -eq "team"
     $checks = @(@{ context = "pr-shape"; integration_id = $GitHubActionsAppId })
     if (-not $NoSecurityAddOns) { $checks += @{ context = "dependency-review"; integration_id = $GitHubActionsAppId } }
 
@@ -108,9 +112,9 @@ function Get-RulesetBody([switch]$Organisation) {
             parameters = @{
                 allowed_merge_methods                      = @("merge", "squash", "rebase")
                 dismiss_stale_reviews_on_push              = $true
-                require_code_owner_review                  = $true
+                require_code_owner_review                  = $second
                 require_extra_approval_for_unattributed_changes = $true
-                require_last_push_approval                 = $true
+                require_last_push_approval                 = $second
                 required_approving_review_count            = 0
                 required_review_thread_resolution          = $true
             }

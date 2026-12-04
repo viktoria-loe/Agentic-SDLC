@@ -73,6 +73,30 @@ function Get-RequiredCheckNames($Rules) {
     return @($Rules | Where-Object type -EQ "required_status_checks" | ForEach-Object { $_.parameters.required_status_checks.context })
 }
 
+function Get-PolicyPeople([string]$Text) {
+    # merge-policy.yml's people: solo or team. A repository from before the setting is team, as its ruleset was.
+    $m = [regex]::Match($Text, '(?m)^people:\s*([A-Za-z]+)')
+    if ($m.Success) { return $m.Groups[1].Value }
+    return "team"
+}
+
+function Test-PeopleRule($Rules, [string]$People) {
+    # team: a code owner other than the author approves, and the last push. solo: one person maintains the
+    # repository and cannot approve their own pull requests, so neither is asked, or every merge needs the bypass.
+    if ($People -notin "solo", "team") { return @("people: in merge-policy.yml is `"$People`"; it must be solo or team.") }
+    $pr = @($Rules | Where-Object type -EQ "pull_request")
+    if (-not $pr) { return @("there is no pull request rule to check people: $People against.") }
+    $codeOwner = [bool]$pr[0].parameters.require_code_owner_review
+    $lastPush = [bool]$pr[0].parameters.require_last_push_approval
+    if ($People -eq "solo" -and ($codeOwner -or $lastPush)) {
+        return @("people: solo, but the ruleset asks for a code owner's review or approval of the last push, which the one maintainer cannot give, so every merge needs the admin bypass. Turn both off (SETUP.md), or set people: team.")
+    }
+    if ($People -eq "team" -and -not ($codeOwner -and $lastPush)) {
+        return @("people: team, but the ruleset does not ask for both a code owner's review and approval of the last push, so nothing holds a pull request for a second person. Turn both on (SETUP.md), or set people: solo.")
+    }
+    return @()
+}
+
 function Get-CalledWorkflows([string]$Text) {
     # The factory workflows a caller uses, by file name, whether it calls them in place (./) or in the factory repository.
     return @([regex]::Matches($Text, 'uses: (?:\./|[^/\s]+/[^/\s]+/)\.github/workflows/(factory-[\w-]+\.yml)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
@@ -206,6 +230,15 @@ Invoke-Check "Branch rules" {
     if (-not ($rules | Where-Object type -EQ "code_scanning")) { Add-Result "WARN" "Branch rules" "no CodeQL rule; right only for a private repository without GitHub Code Security." }
     if ($hasStack -and "test" -notin $checks) { Add-Result "FAIL" "Branch rules" "AGENTS.md has commands but test is not a required check, so nothing runs the tests before a merge (start-project, Working phase)." }
     if ($rules | Where-Object type -EQ "pull_request") { Add-Result "PASS" "Branch rules" "required: $($checks -join ', ')" }
+}
+
+Invoke-Check "Who approves" {
+    $people = Get-PolicyPeople (Get-RepoFile $Repo ".github/merge-policy.yml" $Branch)
+    $rules = @(Invoke-GhApi "repos/$Repo/rules/branches/$Branch")
+    $problems = @(Test-PeopleRule $rules $people)
+    if ($problems) { $problems | ForEach-Object { Add-Result "FAIL" "Who approves" $_ } }
+    elseif ($people -eq "solo") { Add-Result "PASS" "Who approves" "people: solo; the maintainer merges without the bypass" }
+    else { Add-Result "PASS" "Who approves" "people: team; a code owner other than the author approves" }
 }
 
 Invoke-Check "Stack" {
