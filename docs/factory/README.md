@@ -51,6 +51,8 @@ Each project has its own **board**, a GitHub Project linked from the README. Its
 
 A closed ticket has no `status:` label; the factory removes it.
 
+The labels a person sets at triage are gates: `status:ready` with `route:agent` starts Copilot. So a local agent asks before it opens one. With the factory's Claude Code plugin installed, its approval hook (`.github/hooks/gate-approval.mjs`) stops Claude Code and asks a person before it adds or removes `status:ready`, `route:*` or `risk:*`, removes `hold`, closes an issue or merges a pull request. Filing issues with `status:triage`, commenting and reading need no approval. The hook reads the commands Claude Code runs and its GitHub MCP calls, but not what a script it runs does inside, so it keeps an agent's habits in line; it is not a security boundary.
+
 ## Where the factory lives
 
 The factory's logic lives in one place, the factory repository: the workflows (`.github/workflows/factory-*.yml`), the skills (`.github/skills/`) and the scripts. Its `stable` branch is what every factory repository runs. Each factory repository has only short callers that run the factory repository's workflows at `stable`, and the skills, which the skills sync copies in because Copilot reads them from the repository. A person releases a change to every repository at once by running **Promote to stable** in the factory repository.
