@@ -24,7 +24,13 @@ Read the phase's file before you start it. Each one ends on what the phase leave
 
 ## 2. How to grill
 
-Every phase except Working is a grilling: ask one question at a time, the one whose answer changes the outcome most, and offer your recommended answer with its reason, so the person can say "yes" or correct it. Ask about what the person knows; read the repository, the brief and the decision records for the rest. When an answer is "we don't know yet", record it as an open question with an owner, and move on.
+Every phase except Working is a grilling, run the way [`grill-plan`](../grill-plan/SKILL.md) runs one:
+
+- **Header:** open by saying the phase, the issue it works on, and what this run may change (a file, issue bodies, new issues).
+- **Numbered questions:** one at a time, the one whose answer changes the outcome most, numbered with its topic, with your recommended answer and its reason, so the person can say "yes" or correct it. Ask about what the person knows; read the repository, the brief and the decision records for the rest. When an answer is "we don't know yet", record it as open with an owner, and move on.
+- **Grilling log:** one `<!-- grilling-log -->` comment on the phase's issue, edited after every answer. A phase with no issue keeps it as the same comment on its pull request, not in the description, which the pull request's own evidence is written into.
+- **Preview:** show every file, issue and label about to be written, and get one yes before writing any of it. File issues the way [`write-tickets`](../write-tickets/SKILL.md) does, including its check after filing.
+- **Close:** what was decided, what changed (with links), and what is still open, with owners.
 
 ## 3. Land it
 
