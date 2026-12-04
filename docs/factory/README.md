@@ -26,6 +26,8 @@ flowchart LR
 
 A ticket that is stuck goes to `status:blocked` with a note on what it needs.
 
+A ticket triaged while its blocker is still open keeps `status:triage`, with its route, risk and track labels and a triage record saying "waiting on #n". It stays in triage until a person runs triage again after the blocker closes. When the blocker closes, the factory comments on the waiting ticket to say so, but never sets `status:ready` itself.
+
 ## Where people look
 
 Each project has its own **board**, a GitHub Project linked from the README. Its views show the work by stage, and its **Needs a person** view lists every ticket to triage, grill or unblock and every pull request the merge gate handed to a person. The board's Status column (To do, In progress, Done) is kept by GitHub's own automations and the cards show the `status:` labels; the factory itself reads only the labels, so the board can change without breaking anything. Every Monday the weekly digest adds the week's record (below).
@@ -34,7 +36,7 @@ Each project has its own **board**, a GitHub Project linked from the README. Its
 
 | Label | Means | Set by |
 | --- | --- | --- |
-| `status:triage` | Filed; no person has reviewed it yet | the issue form |
+| `status:triage` | Filed and not yet reviewed, or reviewed and waiting on a blocker (see its triage record) | the issue form |
 | `status:needs-grilling` | Needs a planning session before it can be built | a person |
 | `status:ready` | Planned and routed; can be started | a person |
 | `status:in-progress` | Being built | the dispatcher, or a person |
