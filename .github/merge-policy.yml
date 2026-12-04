@@ -3,7 +3,7 @@
 # open security findings, the size cap, the hold label) always need a person and are not set here.
 
 mode: auto              # off | suggest | auto
-people: team            # team: a code owner other than the author approves each pull request into owned paths.
+people: solo            # team: a code owner other than the author approves each pull request into owned paths.
                         # solo: one person maintains and merges, and cannot approve their own pull requests, so
                         # the ruleset asks for no second person. The setup check holds the ruleset to this.
 max_changed_lines: 400  # larger pull requests need a person

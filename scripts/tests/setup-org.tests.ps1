@@ -57,7 +57,9 @@ function ConvertTo-SortedJson($o) { Sort-Deep (ConvertTo-Json -InputObject $o -D
 # --- 1. The organisation ruleset ---------------------------------------------
 
 $NoSecurityAddOns = $false
-$body = Get-RulesetBody -Organisation | ConvertTo-Json -Depth 20 | ConvertFrom-Json -Depth 20
+# The live ruleset is this repository's own, so it is built with this repository's people: (solo or team).
+$ownPeople = if ((Get-Content -Raw (Join-Path $root ".github/merge-policy.yml")) -match '(?m)^people:[ \t]*(solo|team)\b') { $Matches[1] } else { "team" }
+$body = Get-RulesetBody -Organisation -People $ownPeople | ConvertTo-Json -Depth 20 | ConvertFrom-Json -Depth 20
 if ($body.conditions.repository_property.include[0].name -ne "factory") { throw "FAIL no factory property condition" }
 if ($Offline) { Write-Host "SKIP ruleset compared with the live repository ruleset (-Offline)" }
 else {
