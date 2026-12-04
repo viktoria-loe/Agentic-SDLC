@@ -1,5 +1,5 @@
-# When a ticket closes, removes its status: labels. The logic is in
-# factory-ticket-closed.yml.
+# When a ticket closes, removes its status: labels and tells each ticket in
+# status:waiting that it blocked. The logic is in factory-ticket-closed.yml.
 name: Ticket closed
 
 on:

@@ -1,12 +1,20 @@
-# When a ticket closes, it no longer has a stage: remove its status: labels.
+# When a ticket closes, it no longer has a stage: remove its status: labels. Then
+# tell each ticket waiting on it.
 #
 # A ticket closed by its merged pull request already loses status:in-review in
 # the merge gate; this covers every other way a ticket closes (not planned, a
 # duplicate, closed by hand), so a closed ticket never sits in a stage view or
 # the "Needs a person" search.
 #
-# Only GitHub's own issue event and label names are used, so nothing a ticket's
-# author writes reaches a shell.
+# A ticket triaged while a blocker was open is in status:waiting, with its
+# route, risk and track labels. When a ticket closes, each open status:waiting
+# issue whose body says "Blocked by #<it>" gets one comment: no open blocker is
+# left, or which blockers are still open. The factory never sets status:ready;
+# a person does, by hand or by asking an agent to run triage.
+#
+# Issue bodies are read only inside the script, as text matched by a pattern;
+# the comments carry only issue numbers. Nothing a ticket's author writes reaches
+# a shell.
 #
 # Reusable: ticket-closed.yml calls it, here and in every factory repository.
 name: Ticket closed (factory)
@@ -20,7 +28,7 @@ jobs:
   clear-stage:
     runs-on: ubuntu-latest
     permissions:
-      issues: write # remove labels
+      issues: write # remove labels, comment on waiting tickets
     steps:
       - name: Remove the status labels
         uses: actions/github-script@v9
@@ -37,3 +45,47 @@ jobs:
               }
             }
             core.info(stages.length ? `#${issue.number}: removed ${stages.join(', ')}` : `#${issue.number}: no stage label`);
+
+      - name: Tell the tickets waiting on it
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const closed = context.payload.issue;
+            const n = closed.number;
+            // One comment per closed blocker per ticket, even if the blocker is reopened and closed again.
+            const marker = `<!-- blocker-closed:${n} -->`;
+            // "Blocked by #3", "Blocked by #3 and #5", "Blocked by #3, #5 & #8", in any case.
+            const blockers = body => {
+              const found = new Set();
+              for (const m of (body ?? '').matchAll(/blocked by\s+(#\d+(?:\s*(?:,|and|&)\s*#\d+)*)/gi)) {
+                for (const d of m[1].matchAll(/#(\d+)/g)) found.add(Number(d[1]));
+              }
+              return [...found];
+            };
+            const waiting = (await github.paginate(github.rest.issues.listForRepo, { owner, repo, state: 'open', labels: 'status:waiting', per_page: 100 }))
+              .filter(i => !i.pull_request && blockers(i.body).includes(n));
+            const how = { not_planned: ' as not planned', duplicate: ' as a duplicate' }[closed.state_reason] ?? '';
+            for (const issue of waiting) {
+              const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: issue.number, per_page: 100 });
+              if (comments.some(c => (c.body ?? '').includes(marker))) {
+                core.info(`#${issue.number}: already told that #${n} closed`);
+                continue;
+              }
+              const open = [];
+              for (const b of blockers(issue.body).filter(b => b !== n)) {
+                try {
+                  const { data } = await github.rest.issues.get({ owner, repo, issue_number: b });
+                  if (data.state === 'open') open.push(b);
+                } catch (e) {
+                  if (e.status !== 404 && e.status !== 410) throw e; // gone: it blocks nothing
+                }
+              }
+              const lines = [open.length
+                ? `#${n} closed${how}; this ticket still waits on ${open.map(b => `#${b}`).join(', ')}, so it stays in \`status:waiting\`.`
+                : `#${n} closed${how}: no open blockers left; ask an agent to run triage, or move this to \`status:ready\`.`];
+              if (how) lines.push(`Check that this ticket still makes sense without it.`);
+              await github.rest.issues.createComment({ owner, repo, issue_number: issue.number, body: `${lines.join(' ')}\n\n${marker}` });
+              core.info(`#${issue.number}: told that #${n} closed; ${open.length ? `still waits on ${open.join(', ')}` : 'no open blocker left'}`);
+            }
+            if (!waiting.length) core.info(`No ticket in status:waiting is blocked by #${n}`);

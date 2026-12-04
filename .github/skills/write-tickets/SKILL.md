@@ -5,11 +5,11 @@ description: Turn a grilled feature plan into factory tickets, one per pull requ
 
 # Write tickets
 
-Each ticket is the plan for one piece of work: an agent should build it from the ticket alone. You are done when every piece of the plan is a filed sub-issue of the feature issue, in `status:triage`, the feature issue lists them, and the check after filing passes.
+Each ticket is the plan for one piece of work: an agent should build it from the ticket alone. You are done when every piece of the plan is a filed sub-issue of the feature issue, in `status:triage`, the feature issue lists them, the check after filing passes, and the person has been asked to take `status:needs-grilling` off the feature issue.
 
 ## 1. Open with a header
 
-Say what you are working on (the feature issue and its title, phase `write-tickets`), what this session may change (new sub-issues of that feature, and the ticket list on its body) and what it will not (labels other than `status:triage`, other issues, files).
+Say what you are working on (the feature issue and its title, phase `write-tickets`), what this session may change (new sub-issues of that feature, and the ticket list on its body) and what it will not (labels other than `status:triage` on the new tickets and, on the person's yes, removing `status:needs-grilling` from the feature issue; other issues; files).
 
 ## 2. Write the tickets
 
@@ -45,6 +45,8 @@ Fix what fails, and count it in the close: a body edited after filing is what th
 ## 6. Close
 
 End with a table of the filed tickets (number, title, blocked by, suggested route and risk), the bodies the check made you fix (or "none"), and what is still open.
+
+Then ask the person to take `status:needs-grilling` off the feature issue: its plan is settled and its tickets are filed, so it should no longer show as unplanned in the Needs a person view. Remove it on their yes (`gh issue edit <feature> -R <repo> --remove-label status:needs-grilling`), or let them do it by hand. The feature issue then has no `status:` label; its tickets carry the stages.
 
 ## Writing a criterion
 

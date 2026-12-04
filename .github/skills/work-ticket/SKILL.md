@@ -15,6 +15,8 @@ One ticket becomes one pull request. You are done when every acceptance criterio
 
 If a criterion cannot be checked, or the ticket contradicts a decision record, stop here and say so (see Stuck).
 
+Check the ticket's `status:` label before building. If it is `status:triage` (not triaged yet) or `status:waiting` (triaged, but a blocker may still be open), say so, name any blocker that is still open, and ask the person to move it first: to `status:in-progress` for a `route:human` ticket they start now, or to `status:ready`. Move it on their yes, or let them do it by hand. Never move a `status:` label without their yes.
+
 ## 2. Open the pull request
 
 Open a draft pull request from the repository's template. Under **Goals**, write one unticked goal per acceptance criterion, in the ticket's words. Put `Closes #<ticket>` on the first line.
