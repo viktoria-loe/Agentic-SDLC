@@ -46,7 +46,7 @@ The log is the record, so it is written without a preview. Everything else waits
 
 ## 4. Preview, then write the plan
 
-Show the feature issue's new body in full, as it will be written, and get one yes. Then write it, and hand over to `write-tickets`.
+Show the feature issue's new body in full, as it will be written, in your message (a question dialog's preview has room for a summary only), and get one yes. Then write it, and hand over to `write-tickets`.
 
 ## 5. Close
 
