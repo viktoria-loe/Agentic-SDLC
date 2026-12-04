@@ -243,7 +243,6 @@ function Edit-OwnerNames([string]$Dir) {
     $edits = @(
         @{ File = ".github/CODEOWNERS"; From = "@$SourceOwner"; To = "@$teamRef" }
         @{ File = ".github/merge-policy.yml"; From = "  - $SourceOwner"; To = "  - $teamRef" }
-        @{ File = ".github/merge-policy.yml"; From = "people: team"; To = "people: $(if ($People) { $People } else { 'team' })" }
     )
     foreach ($edit in $edits) {
         $path = Join-Path $Dir $edit.File
@@ -251,6 +250,12 @@ function Edit-OwnerNames([string]$Dir) {
         if (-not $text.Contains($edit.From)) { throw "$($edit.File) no longer contains '$($edit.From)'; update Edit-OwnerNames." }
         Set-Content -Path $path -Value $text.Replace($edit.From, $edit.To) -NoNewline -Encoding utf8NoBOM
     }
+    # Who approves is the organisation's answer, whatever the reference's own repository says.
+    $path = Join-Path $Dir ".github/merge-policy.yml"
+    $text = Get-Content -Raw $path
+    $peopleLine = '(?m)^people:[ \t]*\w+'   # not $people: PowerShell names ignore case, and that is $People
+    if ($text -notmatch $peopleLine) { throw ".github/merge-policy.yml has no people: line; update Edit-OwnerNames." }
+    Set-Content -Path $path -Value ($text -replace $peopleLine, "people: $(if ($People) { $People } else { 'team' })") -NoNewline -Encoding utf8NoBOM
 }
 
 function Get-TemplateFiles([string]$Dir) {
