@@ -79,6 +79,18 @@ $checks = @(($lean.rules | Where-Object type -EQ required_status_checks).paramet
 if ("code_scanning" -in @($lean.rules.type) -or "dependency-review" -in $checks -or $checks -notcontains "pr-shape") { throw "FAIL -NoSecurityAddOns kept a paid check" }
 Write-Host "PASS -NoSecurityAddOns drops CodeQL and dependency review, keeps pr-shape"
 
+$NoSecurityAddOns = $false
+$teamBody = Get-RulesetBody | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
+$soloBody = Get-RulesetBody -People solo | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
+$teamPr = ($teamBody.rules | Where-Object { $_.type -eq "pull_request" }).parameters
+$soloPr = ($soloBody.rules | Where-Object { $_.type -eq "pull_request" }).parameters
+if (-not $teamPr.require_code_owner_review -or -not $teamPr.require_last_push_approval) { throw "FAIL team does not ask for a second person's approval" }
+if ($soloPr.require_code_owner_review -or $soloPr.require_last_push_approval) { throw "FAIL solo still asks for a second person's approval" }
+foreach ($p in $teamPr, $soloPr) { $p.Remove("require_code_owner_review"); $p.Remove("require_last_push_approval") }
+if ((ConvertTo-SortedJson $teamBody) -ne (ConvertTo-SortedJson $soloBody)) { throw "FAIL solo changes more than the two approval rules" }
+try { Get-RulesetBody -People duo | Out-Null; throw "FAIL an unknown people value was accepted" } catch { if ($_.Exception.Message -like "FAIL*") { throw } }
+Write-Host "PASS solo drops only the code owner review and last-push approval; team keeps them; anything else is refused"
+
 # --- 1b. The factory repository's stable ruleset ------------------------------
 
 $PromoteAppId = 0
@@ -157,6 +169,18 @@ try {
         if (-not $readme.Contains("(https://github.com/phoenix/factory/blob/master/docs/factory/$name)") -or $readme.Contains("]($name)")) { throw "FAIL README link to $name" }
     }
     Write-Host "PASS the team is in CODEOWNERS and hold_notify, and the factory README links phoenix/factory's guide and register"
+
+    $People = "solo"
+    $dir = Join-Path ([IO.Path]::GetTempPath()) "setup-org-people-$(Get-Random)"
+    New-Item -ItemType Directory -Path (Join-Path $dir ".github") -Force | Out-Null
+    Copy-Item (Join-Path $root ".github/CODEOWNERS"), (Join-Path $root ".github/merge-policy.yml") (Join-Path $dir ".github")
+    Edit-OwnerNames $dir
+    $soloPolicy = Get-Content -Raw (Join-Path $dir ".github/merge-policy.yml")
+    Remove-Item -Recurse -Force $dir
+    $People = $null
+    if ($policy -notmatch '(?m)^people: team\b') { throw "FAIL the template's merge policy is not people: team by default" }
+    if ($soloPolicy -notmatch '(?m)^people: solo\b') { throw "FAIL -People solo was not written into the template's merge policy" }
+    Write-Host "PASS the template's merge policy says people: team by default, and people: solo when chosen"
 }
 finally { Remove-Item -Recurse -Force $copy, $template }
 

@@ -65,7 +65,11 @@ param(
     [int]$PromoteAppId,
     # A board to copy for each new project repository, as owner/number (for example phoenix/1). Each project gets
     # its own board; without this, a person makes one by hand (SETUP.md).
-    [string]$CopyProjectFrom
+    [string]$CopyProjectFrom,
+    # Who approves: team (a code owner other than the author approves each pull request into owned paths) or
+    # solo (one person maintains and merges, which a second-person rule would force through the admin bypass).
+    # Asked when left out; an agent gets team. Written into the template's merge-policy.yml as people:.
+    [ValidateSet("solo", "team")] [string]$People
 )
 
 $ErrorActionPreference = "Stop"
@@ -84,6 +88,10 @@ $StableRuleset = "stable: only Promote to stable moves it"
 # --- Helpers ---------------------------------------------------------------
 # gh, git, the default-branch ruleset and workflow registration, kept apart from this script.
 . (Join-Path $PSScriptRoot "setup-common.ps1")
+
+$People = Read-SetupValue -Name "People" -Value $People -Default "team" -Interactive (Test-Interactive) `
+    -Question "Solo (one person maintains each repository and merges) or team (a second person approves)?"
+if ($People -notin "solo", "team") { throw "People must be solo or team, not '$People'." }
 
 # --- 0. The person steps ---------------------------------------------------
 
@@ -125,7 +133,7 @@ function Set-FactoryProperty {
 # --- 2. The organisation ruleset -------------------------------------------
 
 function Set-OrgRuleset {
-    $body = Get-RulesetBody -Organisation
+    $body = Get-RulesetBody -Organisation -People $(if ($People) { $People } else { "team" })
     $existing = @(Invoke-GhApi "orgs/$Org/rulesets?per_page=100") | Where-Object name -EQ $RulesetName
     if ($existing) {
         if ($Cmdlet.ShouldProcess("$Org ruleset '$RulesetName'", "update to the factory's rules")) {
@@ -230,11 +238,12 @@ function Set-CentralProtection {
 
 function Edit-OwnerNames([string]$Dir) {
     # Writes the organisation's team where the reference names its owner: the code owners and the people told
-    # when a hold starts. The factory repository's name goes into the callers (ConvertTo-Caller).
+    # when a hold starts. The factory repository's name goes into the callers (ConvertTo-Caller). Also who approves.
     $teamRef = "$Org/$Team"
     $edits = @(
         @{ File = ".github/CODEOWNERS"; From = "@$SourceOwner"; To = "@$teamRef" }
         @{ File = ".github/merge-policy.yml"; From = "  - $SourceOwner"; To = "  - $teamRef" }
+        @{ File = ".github/merge-policy.yml"; From = "people: team"; To = "people: $(if ($People) { $People } else { 'team' })" }
     )
     foreach ($edit in $edits) {
         $path = Join-Path $Dir $edit.File
