@@ -26,7 +26,7 @@ Choices made while building that the ticket and plan did not settle, and why. "N
 
 ## Evidence
 
-For each acceptance criterion: the command run and its real output, or a screenshot. Link the workflow run and the commit SHA it ran on.
+For each acceptance criterion: the command run and its real output, or the test that proves it. Add a screenshot as well wherever a picture is quicker to check: always for a change people see, and for long or visual terminal output or a workflow run's page (the `verify` skill says how). Link the workflow run and the commit SHA it ran on.
 
 ## Scope added
 

@@ -9,7 +9,7 @@ The reader is the reviewer and, later, the gardeners reading how the work went. 
 
 ## Sections
 
-- **Scope**: the paths changed. They match the ticket's files in scope; anything else is under **Scope added** with why the ticket needed it.
+- **Scope**: the paths changed. They match the ticket's files in scope; anything else is under **Scope added** with why the ticket needed it. Screenshots under `docs/evidence/<n>/` need no entry there.
 - **Risks**: what could break, and the ticket's risk tier.
 - **Rollback**: how to undo it, usually reverting the pull request, and anything a revert does not undo.
 - **Decisions**: each choice the ticket and plan did not settle, and why you made it.
