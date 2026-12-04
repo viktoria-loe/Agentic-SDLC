@@ -21,6 +21,7 @@ This repository is built by agents and tended by people. Read this file first: i
 
 - Stay within the ticket's files in scope and its risk tier.
 - Found work outside the ticket? File a new issue labelled `origin:agent` and `status:triage` with what you found, where, why it is out of scope and how to reproduce it. Search open issues first and comment on a duplicate instead.
+- Learned or decided something the docs do not say yet (a fact from a call or research, a decision, an answered question)? Record it with the `record-learning` skill, in the same pull request.
 - Add found work to the current pull request only if the ticket cannot be finished without it, it stays within the ticket's files and risk tier, and it changes no behaviour the plan did not ask for. List it under "Scope added" in the pull request.
 
 ## Files agents do not edit
@@ -58,6 +59,7 @@ Build and type errors are always fixed, never skipped or silenced.
 | Path | What it holds |
 | --- | --- |
 | `docs/plans/` | The product brief |
+| `docs/context.md` | Facts the product depends on: data sources, outside services, today's process (the `record-learning` skill keeps it) |
 | `docs/architecture/` | Architecture notes and decision records |
 | `.github/ISSUE_TEMPLATE/agent-task.yml` | The ticket form |
 | `.github/pull_request_template.md` | The pull request sections: goals, evidence, handoff |
