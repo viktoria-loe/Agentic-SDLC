@@ -18,7 +18,8 @@ $labels = @(
     @{ Name = "needs-person";          Color = "E99695"; Description = "The merge gate wants a person's review" }
 
     # Stage: exactly one per open ticket
-    @{ Name = "status:triage";         Color = "C5DEF5"; Description = "Filed and not yet reviewed, or reviewed and waiting on a blocker (see its triage record)" }
+    @{ Name = "status:triage";         Color = "C5DEF5"; Description = "Filed; no person has reviewed it yet" }
+    @{ Name = "status:waiting";        Color = "E4E669"; Description = 'Triaged; waiting on an open blocker (its "Blocked by" line)' }
     @{ Name = "status:needs-grilling"; Color = "C5DEF5"; Description = "Needs a planning session before it can be built" }
     @{ Name = "status:ready";          Color = "0E8A16"; Description = "Planned and routed; can be started" }
     @{ Name = "status:in-progress";    Color = "FBCA04"; Description = "Someone is building it" }

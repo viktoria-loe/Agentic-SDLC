@@ -8,6 +8,7 @@ Work arrives as GitHub issues, one ticket each. People plan the tickets and deci
 flowchart LR
   T["Filed<br/>status:triage"] -->|"a person plans and routes it"| R["status:ready"]
   T -.->|"too vague"| G["status:needs-grilling"] -.-> T
+  T -.->|"a blocker is open"| W["status:waiting"] -.->|"blocker closed: a person moves it"| R
   R -->|"route:agent: the dispatcher assigns Copilot"| P["status:in-progress<br/>Copilot builds a draft"]
   R -->|"route:human"| H["A person builds it<br/>with Claude Code"]
   P -->|"mark-ready"| V["status:in-review<br/>the reviewer reviews"]
@@ -18,7 +19,7 @@ flowchart LR
   M -->|"tier 1"| N["needs-person:<br/>a person merges"]
 ```
 
-1. **Triage** (`status:triage`). A person reads the ticket, makes sure it has acceptance criteria, files in scope and a risk tier, and routes it: `route:agent` or `route:human`. One that is too vague to build goes to `status:needs-grilling` for a planning session. In Claude Code, the `triage` skill walks a person through the queue one ticket at a time: a card with the ticket's suggested labels, checks and a recommendation; labels set only on the person's yes; `status:ready` only once no blocker is open; and a triage record on each issue saying what was decided and why.
+1. **Triage** (`status:triage`). A person reads the ticket, makes sure it has acceptance criteria, files in scope and a risk tier, and routes it: `route:agent` or `route:human`. One that is too vague to build goes to `status:needs-grilling` for a planning session. In Claude Code, the `triage` skill walks a person through the queue one ticket at a time: a card with the ticket's suggested labels, checks and a recommendation; labels set only on the person's yes; `status:ready` only once no blocker is open, and `status:waiting` until then; and a triage record on each issue saying what was decided and why.
 2. **Ready** (`status:ready`). For a `route:agent` ticket, the dispatcher assigns the Copilot cloud agent and moves it to `status:in-progress`. A `route:human` ticket is worked by a person with Claude Code.
 3. **In progress.** Copilot opens a draft pull request and builds it. Copilot never marks its own draft ready, so `mark-ready` does that when Copilot finishes, and moves the ticket to `status:in-review`.
 4. **In review** (`status:in-review`). The factory's reviewer reviews every pull request against the ticket. If it needs changes, it opens review threads and Copilot is asked to fix them. After three rounds a person takes over.
@@ -26,7 +27,9 @@ flowchart LR
 
 A ticket that is stuck goes to `status:blocked` with a note on what it needs.
 
-A ticket triaged while its blocker is still open keeps `status:triage`, with its route, risk and track labels and a triage record saying "waiting on #n". It stays in triage until a person runs triage again after the blocker closes. When the blocker closes, the factory comments on the waiting ticket to say so, but never sets `status:ready` itself.
+A ticket triaged while a blocker is still open gets its route, risk and track labels and moves to `status:waiting`, with a triage record saying "waiting on #n". When a blocker closes, the factory comments on the waiting ticket, naming any blocker still open; once none is, a person moves it to `status:ready`, by hand or by asking an agent to run triage. The factory never sets `status:ready` itself.
+
+A feature issue (`type:feature`) leaves `status:needs-grilling` once `write-tickets` has filed its tickets: the skill asks the person to take the label off. After that it has no `status:` label; its tickets carry the stages.
 
 ## Where people look
 
@@ -36,7 +39,8 @@ Each project has its own **board**, a GitHub Project linked from the README. Its
 
 | Label | Means | Set by |
 | --- | --- | --- |
-| `status:triage` | Filed and not yet reviewed, or reviewed and waiting on a blocker (see its triage record) | the issue form |
+| `status:triage` | Filed; no person has reviewed it yet | the issue form |
+| `status:waiting` | Triaged; waiting on an open blocker (its "Blocked by" line) | a person at triage |
 | `status:needs-grilling` | Needs a planning session before it can be built | a person |
 | `status:ready` | Planned and routed; can be started | a person |
 | `status:in-progress` | Being built | the dispatcher, or a person |

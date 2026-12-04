@@ -1,4 +1,4 @@
-// Tests the "Tell the tickets it blocked" step in .github/workflows/factory-ticket-closed.yml:
+// Tests the "Tell the tickets waiting on it" step in .github/workflows/factory-ticket-closed.yml:
 // takes its github-script out of the YAML, runs it against a mocked GitHub, and checks
 // which waiting tickets get a comment, what it says, and that no label changes.
 // Run with: node scripts/tests/ticket-closed.test.mjs
@@ -24,11 +24,11 @@ function stepScript(name) {
   return body.join('\n');
 }
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-const run = new AsyncFunction('require', 'github', 'context', 'core', stepScript('Tell the tickets it blocked'));
+const run = new AsyncFunction('require', 'github', 'context', 'core', stepScript('Tell the tickets waiting on it'));
 
-// An open issue. `labels` defaults to status:triage; `comments` are earlier comment bodies.
+// An open issue. `labels` defaults to status:waiting; `comments` are earlier comment bodies.
 const issue = (number, body, o = {}) => ({
-  number, body, state: o.state ?? 'open', labels: (o.labels ?? ['status:triage']).map(name => ({ name })),
+  number, body, state: o.state ?? 'open', labels: (o.labels ?? ['status:waiting']).map(name => ({ name })),
   comments: o.comments ?? [], pull_request: o.pr ? { url: 'x' } : undefined,
 });
 
@@ -80,11 +80,11 @@ function expect(actual, wanted, what) {
 function has(text, part, what) { if (!text.includes(part)) throw new Error(`${what}: ${JSON.stringify(part)} not in ${JSON.stringify(text)}`); }
 function lacks(text, part, what) { if (text.includes(part)) throw new Error(`${what}: ${JSON.stringify(part)} in ${JSON.stringify(text)}`); }
 
-await test('a waiting ticket whose only blocker closed is told it is ready to re-triage', async () => {
+await test('a waiting ticket whose only blocker closed is told it can move to status:ready', async () => {
   const r = await close(24, [issue(24, 'the blocker', { state: 'closed', labels: [] }), issue(27, '## Notes\n\nBlocked by #24. The Working phase ticket follows this one.')]);
   expect(r.comments.map(c => c.number), [27], 'commented on');
-  has(r.on(27)[0], '#24 was closed.', 'names the blocker');
-  has(r.on(27)[0], 'ready to re-triage', 'says it can be triaged');
+  has(r.on(27)[0], '#24 closed: no open blockers left', 'names the blocker');
+  has(r.on(27)[0], 'ask an agent to run triage, or move this to `status:ready`', 'says what a person does next');
   has(r.on(27)[0], '<!-- blocker-closed:24 -->', 'marker');
 });
 
@@ -97,13 +97,13 @@ await test('a ticket with another open blocker is told what it still waits on', 
   const r = await close(3, [issue(5, 'the other blocker', { labels: ['status:in-progress'] }), issue(9, 'Blocked by #3 and #5.')]);
   expect(r.comments.map(c => c.number), [9], 'commented on');
   has(r.on(9)[0], 'still waits on #5', 'open blocker named');
-  has(r.on(9)[0], 'stays in `status:triage`', 'stays in triage');
-  lacks(r.on(9)[0], 'ready to re-triage', 'not ready');
+  has(r.on(9)[0], 'stays in `status:waiting`', 'stays waiting');
+  lacks(r.on(9)[0], 'no open blockers left', 'not unblocked');
 });
 
 await test('a list of blockers that are all closed now is ready', async () => {
   const r = await close(3, [issue(5, 'done', { state: 'closed', labels: [] }), issue(9, 'Blocked by #3, #5 & #8.')]);
-  has(r.on(9)[0], 'ready to re-triage', '#5 closed and #8 missing both count as not open');
+  has(r.on(9)[0], 'no open blockers left', '#5 closed and #8 missing both count as not open');
 });
 
 await test('each closed blocker is told once, even when it is closed again', async () => {
@@ -116,9 +116,10 @@ await test('a note about a different blocker does not stop this one', async () =
   expect(r.comments.map(c => c.number), [9], 'commented on');
 });
 
-await test('tickets not in triage, pull requests, and other mentions of #n get nothing', async () => {
+await test('tickets not in status:waiting, pull requests, and other mentions of #n get nothing', async () => {
   const r = await close(3, [
     issue(10, 'Blocked by #3.', { labels: ['status:ready'] }),
+    issue(17, 'Blocked by #3.', { labels: ['status:triage'] }),
     issue(11, 'Blocked by #3.', { labels: ['status:needs-grilling'] }),
     issue(12, 'Blocked by #3.', { pr: true }),
     issue(13, 'Follows #3. See #3 for context. Closes #3.'),
@@ -131,7 +132,7 @@ await test('tickets not in triage, pull requests, and other mentions of #n get n
 
 await test('a blocker closed as not planned asks the person to check the ticket still makes sense', async () => {
   const r = await close(3, [issue(9, 'Blocked by #3.')], { stateReason: 'not_planned' });
-  has(r.on(9)[0], '#3 was closed as not planned.', 'reason');
+  has(r.on(9)[0], '#3 closed as not planned: no open blockers left', 'reason');
   has(r.on(9)[0], 'still makes sense', 'check');
 });
 
