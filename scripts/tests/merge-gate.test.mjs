@@ -274,4 +274,18 @@ await test("a tier 0 pull request keeps a person's needs-person, and loses the g
   expect(g.removed, [], 'removed at tier 1');
 });
 
+// The reviewer adds needs-person when the fix rounds run out, and mark-ready when Copilot
+// changes .github/. Both make the pull request tier 1, so a stalled-draft comment from
+// earlier never lets the gate remove that needs-person.
+await test('a needs-person added after a stalled draft, when fix rounds run out or Copilot changes .github/, stays', async () => {
+  const stalled = { body: 'stalled\n\n<!-- merge-gate:stalled-draft -->', createdAt: ago(300) };
+  for (const [why, o] of [
+    ['three fix rounds used', { reviews: [{ author: { login: REVIEWER }, body: verdict('changes-needed', HEAD, 4), submittedAt: ago(35), commit: { oid: HEAD } }] }],
+    ['a factory file', { files: [{ filename: '.github/workflows/review.yml', additions: 1, deletions: 0 }] }],
+  ]) {
+    const g = await gate([pullRequest({ labels: ['needs-person'], comments: [stalled], ...o })]);
+    expect([g.labels, g.removed], [[{ number: 7, labels: ['merge:person'] }], []], `${why}: labels added and removed`);
+  }
+});
+
 if (failed) { console.log(`${failed} failed`); process.exit(1); }
