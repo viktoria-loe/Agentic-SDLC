@@ -15,7 +15,7 @@ This repository is built by agents and tended by people. Read this file first: i
 3. For each goal: write the failing test first, implement, run the checks, tick the goal, commit.
 4. Before handing over, verify: put evidence for every acceptance criterion into the pull request (commands run and their real output, screenshots where it is a UI change).
 5. Write the handoff in the pull request: what changed, the evidence, and anything still uncertain.
-6. If the same check fails twice, or a goal needs a decision you cannot make from the plan, stop: say in the pull request (and on the ticket, if you can comment there) what you tried and what you need, and swap the ticket's label to `status:blocked`. If you cannot change labels, a person will.
+6. If a goal needs a decision you cannot make from the plan, or a check still fails after you have tried two different fixes for the same failure, stop: say in the pull request (and on the ticket, if you can comment there) what you tried and what you need, and swap the ticket's label to `status:blocked`. If you cannot change labels, a person will. A lint or format failure is never a reason to stop: fix it and run the checks again.
 
 ## Scope
 

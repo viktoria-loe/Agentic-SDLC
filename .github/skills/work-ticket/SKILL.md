@@ -36,7 +36,9 @@ Run `verify`, then `handoff`. Leave the pull request as it is when they finish: 
 
 ## Stuck
 
-When the same check fails twice, or a goal needs a decision the ticket and plan do not make: stop. Write in the pull request what you tried, what failed (the real output) and the decision you need, and ask for the ticket to move to `status:blocked`.
+Stop when a goal needs a decision the ticket and plan do not make, or when a check still fails after you have tried two different fixes for the same failure. Running the same check again, or seeing CI fail the same way as your local run, is not a fix: that is still one failure. Write in the pull request each fix you tried with its real output, and the decision you need, and ask for the ticket to move to `status:blocked`.
+
+Never stop for a lint or format failure. Fix it: run the formatter and the linter's own fix (for example `ruff format`, `ruff check --fix`), or change the line by hand (split a long line, drop an unused import), then run the checks again.
 
 ## Review
 
