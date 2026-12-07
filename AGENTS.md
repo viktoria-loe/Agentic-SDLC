@@ -13,13 +13,13 @@ This repository is built by agents and tended by people. Read this file first: i
 1. Read the ticket, its parent feature issue if it has one, and the decision records in `docs/architecture/` that touch it.
 2. Open a draft pull request. Its description lists one goal per acceptance criterion, as a checklist (the pull request template has the sections).
 3. For each goal: write the failing test first, implement, run the checks, tick the goal, commit.
-4. Before handing over, verify: put evidence for every acceptance criterion into the pull request (commands run and their real output, screenshots where it is a UI change).
+4. Before handing over, verify: put evidence for every acceptance criterion into the pull request (commands run and their real output, plus a screenshot wherever a picture is quicker to check, always for a UI change; the `verify` skill says how).
 5. Write the handoff in the pull request: what changed, the evidence, and anything still uncertain.
 6. If a goal needs a decision you cannot make from the plan, or a check still fails after you have tried two different fixes for the same failure, stop: say in the pull request (and on the ticket, if you can comment there) what you tried and what you need, and swap the ticket's label to `status:blocked`. If you cannot change labels, a person will. A lint or format failure is never a reason to stop: fix it and run the checks again.
 
 ## Scope
 
-- Stay within the ticket's files in scope and its risk tier.
+- Stay within the ticket's files in scope and its risk tier. Screenshots under `docs/evidence/<pull request number>/` are always in scope.
 - Found work outside the ticket? File a new issue labelled `origin:agent` and `status:triage` with what you found, where, why it is out of scope and how to reproduce it. Search open issues first and comment on a duplicate instead.
 - Learned or decided something the docs do not say yet (a fact from a call or research, a decision, an answered question)? Record it with the `record-learning` skill, in the same pull request.
 - Add found work to the current pull request only if the ticket cannot be finished without it, it stays within the ticket's files and risk tier, and it changes no behaviour the plan did not ask for. List it under "Scope added" in the pull request.

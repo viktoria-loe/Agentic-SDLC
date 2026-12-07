@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Prove every acceptance criterion of a factory pull request with real output before it goes to review, and write that evidence into the pull request. Use before handing a pull request over, or when asked whether work is done.
+description: Prove every acceptance criterion of a factory pull request with real output before it goes to review, and write that evidence into the pull request, with a screenshot where a picture is quicker to check. Use before handing a pull request over, or when asked whether work is done.
 ---
 
 # Verify
@@ -11,7 +11,7 @@ Evidence is output you produced in this session, never a description of what sho
 
 1. Pull the latest commit of the branch, so you verify what reviewers will see.
 2. Run the repository's build, lint, type check and tests (see "How to verify work" in `AGENTS.md`). Fix any failure; a failure is never skipped or silenced.
-3. For each goal, show that its criterion holds: the command you ran and its real output, the test that proves it, or a screenshot for a change people see. Run the app where the criterion is about behaviour.
+3. For each goal, show that its criterion holds: the command you ran and its real output, or the test that proves it. Run the app where the criterion is about behaviour. Add a screenshot where a picture is quicker to check (see Pictures).
 4. Under **Evidence**, give one entry per goal with that proof, and the commit it ran on.
 5. Read your evidence against the criteria once more. A goal whose evidence does not show its criterion is unticked again.
 
@@ -20,5 +20,29 @@ Evidence is output you produced in this session, never a description of what sho
 - A passing test that would fail without the change.
 - A command and its output, copied, not retyped.
 - A link to the workflow run, with the commit it ran on.
+- A screenshot beside that text, attached as below.
 
 A sentence such as "works as expected" is not evidence.
+
+## Pictures
+
+A person can check some things at a glance that take minutes to read as text. Add a screenshot for:
+
+- a change people see: a page, a screen, a rendered report or chart. Always.
+- terminal output whose layout is the point (a table, colours, progress) or that is too long to read quickly.
+- a workflow run's page, when the criterion is that the run did something.
+
+The text stays under **Evidence** as well, so it can be searched and quoted: a picture is added, never instead. Short output, test results and diffs need no picture.
+
+Never show a secret or token, private data (real tender documents, anything from a private source) or a person's name: the image is as public as the repository. Run on fixtures or sample data, and crop to the part that shows the criterion.
+
+### How to attach one
+
+`gh` cannot upload an image, so commit it to the branch:
+
+1. Take a PNG with the tool you have: your browser tool (Copilot's cloud agent has one), or a headless browser on a URL or a local file, such as `msedge --headless --screenshot=shot.png --window-size=1000,700 <url or file>` (`chrome` or `chromium` take the same flags). For terminal output with no window to capture, write it into an HTML file inside `<pre>` and screenshot that.
+2. Keep it under 200 KB: crop it, and set a window size that fits the content.
+3. Commit it as `docs/evidence/<pull request number>/<what-it-shows>.png`. That folder is part of every pull request's scope.
+4. Link it under **Evidence**, pinned to that commit so it still shows once the branch is gone: `![What it shows](https://github.com/<owner>/<repo>/blob/<commit sha>/docs/evidence/<n>/<file>.png?raw=true)`.
+
+A screenshot your own tool has already put into the pull request counts too; do not commit it again.
