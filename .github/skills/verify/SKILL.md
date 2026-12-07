@@ -1,19 +1,20 @@
 ---
 name: verify
-description: Prove every acceptance criterion of a factory pull request with real output before it goes to review, and write that evidence into the pull request, with a screenshot where a picture is quicker to check. Use before handing a pull request over, or when asked whether work is done.
+description: Prove every acceptance criterion of a factory pull request with real output before it goes to review, show the result the ticket asks for from a run on synthetic data, and write that evidence into the pull request, with a screenshot where a picture is quicker to check. Use before handing a pull request over, or when asked whether work is done.
 ---
 
 # Verify
 
-Evidence is output you produced in this session, never a description of what should happen. You are done when every goal in the pull request has evidence under **Evidence** and every check the repository runs has passed on the last commit.
+Evidence is output you produced in this session, never a description of what should happen. You are done when every goal in the pull request has evidence under **Evidence**, the result the ticket asks for is shown, and every check the repository runs has passed on the last commit.
 
 ## Steps
 
 1. Pull the latest commit of the branch, so you verify what reviewers will see.
 2. Run the repository's build, lint, type check and tests (see "How to verify work" in `AGENTS.md`). Fix any failure; a failure is never skipped or silenced.
 3. For each goal, show that its criterion holds: the command you ran and its real output, or the test that proves it. Run the app where the criterion is about behaviour. Add a screenshot where a picture is quicker to check (see Pictures).
-4. Under **Evidence**, give one entry per goal with that proof, and the commit it ran on.
-5. Read your evidence against the criteria once more. A goal whose evidence does not show its criterion is unticked again.
+4. Show the result the ticket's **Result to show** asks for (see Result).
+5. Under **Evidence**, give one entry per goal with that proof, and the commit it ran on.
+6. Read your evidence against the criteria once more. A goal whose evidence does not show its criterion is unticked again.
 
 ## What counts
 
@@ -23,6 +24,20 @@ Evidence is output you produced in this session, never a description of what sho
 - A screenshot beside that text, attached as below.
 
 A sentence such as "works as expected" is not evidence.
+
+## Result
+
+Tests show the code passes its tests; the result shows a person what the change does. Where the ticket's **Result to show** names one (anything but "None"):
+
+1. Run the change the way a person would use it (the command, the page, the job) on synthetic or fixture data only: the repository's fixtures or sample data, or data you make up. Never real data or anything from a private source. If the change cannot run without it, stop (see Stuck in `work-ticket`).
+2. Put the result first under **Evidence**, headed **Result**: the command and its real output, copied; a short sample file pasted in a code block; a screenshot for a change people see (see Pictures). Where a fake stands in for an outside service, say so.
+3. A sample file too long to paste (a report, a spreadsheet) is committed under `docs/evidence/<pull request number>/`, under 200 KB, and linked pinned to its commit as for a picture, with its first lines pasted beside the link.
+
+Test names and pass counts are not a result. The result comes beside the test evidence, never instead of it.
+
+### When you cannot edit the description
+
+Some builders cannot change the pull request description once it is open (Copilot's cloud agent). Commit the result under `docs/evidence/<pull request number>/`, where the reviewer sees it in the diff, and reply in a review thread with the command, its output and the links. A person moves it under **Evidence** before merge.
 
 ## Pictures
 

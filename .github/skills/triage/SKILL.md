@@ -32,6 +32,7 @@ Read the ticket and its feature issue. Show one card:
 - **Suggested:** the route, risk and track from the ticket, each with its reason.
 - **Checks**, each one OK or a problem in a few words:
   - every acceptance criterion is checkable by a test, a check or a short manual step
+  - a result to show is named, from synthetic or fixture data, or "None" where there is nothing to run
   - files in scope are named
   - it fits one pull request: one area, under a day of work
   - blockers, each open or closed
