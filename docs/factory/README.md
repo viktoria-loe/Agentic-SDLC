@@ -15,14 +15,14 @@ flowchart LR
   V -->|"changes needed: Copilot fixes, at most 3 rounds"| P
   V -->|"passes"| M{"merge gate"}
   M -->|"tier 0, after the hold"| D["merged by the factory"]
-  M -->|"tier 1"| N["needs-person:<br/>a person merges"]
+  M -->|"tier 1"| N["merge:person:<br/>a person merges"]
 ```
 
 1. **Triage** (`status:triage`). A person reads the ticket, makes sure it has acceptance criteria, files in scope and a risk tier, and routes it: `route:agent` or `route:human`. One that is too vague to build goes to `status:needs-grilling` for a planning session. In Claude Code, the `triage` skill walks a person through the queue one ticket at a time: a card with the ticket's suggested labels, checks and a recommendation; labels set only on the person's yes; `status:ready` only once no blocker is open; and a triage record on each issue saying what was decided and why.
 2. **Ready** (`status:ready`). For a `route:agent` ticket, the dispatcher assigns the Copilot cloud agent and moves it to `status:in-progress`. A `route:human` ticket is worked by a person with Claude Code.
 3. **In progress.** Copilot opens a draft pull request and builds it. Copilot never marks its own draft ready, so `mark-ready` does that when Copilot finishes, and moves the ticket to `status:in-review`.
 4. **In review** (`status:in-review`). The factory's reviewer reviews every pull request against the ticket. If it needs changes, it opens review threads and Copilot is asked to fix them. After three rounds a person takes over.
-5. **Merge.** The merge gate decides who merges: the factory (**tier 0**) or a person (**tier 1**). Tier 0 is a pull request that closes a `risk:low` ticket (not a spike), with green checks, a passing review, no open thread, at most 400 changed lines, and no factory file (`.github/`, `.claude/`, `AGENTS.md`, `CLAUDE.md`) or path the merge policy reserves for a person. The gate posts a notice and waits 30 minutes, **the hold**, so anyone can add the `hold` label to stop it. Everything else gets `needs-person`, and a person merges it. Who approves first is the merge policy's `people:`: in a **team** repository a code owner other than the author approves; a **solo** one has one maintainer, who merges without a second approval, since nobody can approve their own pull request.
+5. **Merge.** The merge gate decides who merges: the factory (**tier 0**) or a person (**tier 1**). Tier 0 is a pull request that closes a `risk:low` ticket (not a spike), with green checks, a passing review, no open thread, at most 400 changed lines, and no factory file (`.github/`, `.claude/`, `AGENTS.md`, `CLAUDE.md`) or path the merge policy reserves for a person. The gate posts a notice and waits 30 minutes, **the hold**, so anyone can add the `hold` label to stop it. Everything else gets `merge:person`, and a person merges it. `merge:person` does not stop the fix rounds: a tier 1 pull request from Copilot still gets them, so a person reads it once the review passes or the rounds run out. Who approves first is the merge policy's `people:`: in a **team** repository a code owner other than the author approves; a **solo** one has one maintainer, who merges without a second approval, since nobody can approve their own pull request.
 
 A ticket that is stuck goes to `status:blocked` with a note on what it needs.
 
@@ -46,7 +46,8 @@ Each project has its own **board**, a GitHub Project linked from the README. Its
 | `type:spike` | Exploration only; its pull request never merges | a person |
 | `track:product` / `track:factory` | Work on the product, or on the factory itself | whoever files it |
 | `origin:agent` | Filed by an agent that found it while working on something else | an agent |
-| `needs-person` | On a pull request: the merge gate wants a person | the merge gate |
+| `merge:person` | On a pull request: tier 1, a person merges it; the automation carries on | the merge gate |
+| `needs-person` | On a pull request: the automation has stopped (no more fix rounds) until a person acts | the reviewer when the fix rounds run out, mark-ready when Copilot changes `.github/`, the merge gate when a Copilot draft stalls, or anyone |
 | `hold` | On a pull request: stops an automatic merge | anyone |
 
 A closed ticket has no `status:` label; the factory removes it.

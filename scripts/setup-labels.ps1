@@ -15,7 +15,8 @@ $labels = @(
 
     # Pull request labels
     @{ Name = "hold";                  Color = "B60205"; Description = "Stops an auto-merge; anyone can add it" }
-    @{ Name = "needs-person";          Color = "E99695"; Description = "The merge gate wants a person's review" }
+    @{ Name = "merge:person";          Color = "FBCA04"; Description = "A person merges this pull request; set by the merge gate" }
+    @{ Name = "needs-person";          Color = "E99695"; Description = "Automation stopped; a person must act" }
 
     # Stage: exactly one per open ticket
     @{ Name = "status:triage";         Color = "C5DEF5"; Description = "Filed; no person has reviewed it yet" }
