@@ -17,7 +17,8 @@
 # approve API only takes fork pull requests, so the App re-runs them instead.
 # It does this only when the pull request changes nothing under .github/:
 # then the workflows that run are exactly master's. Otherwise it adds
-# needs-person and a person approves after reading the change. This relies on
+# needs-person, which also stops review follow-up's fix rounds, and a person
+# approves after reading the change. This relies on
 # a rule for every workflow: a job that runs pull request code gets no secrets.
 #
 # Reusable: mark-ready.yml calls it, here and in every factory repository.

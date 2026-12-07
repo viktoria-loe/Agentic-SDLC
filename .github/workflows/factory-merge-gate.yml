@@ -1,7 +1,15 @@
 # Decides who merges each open pull request to master: the factory (tier 0)
 # or a person (tier 1), from .github/merge-policy.yml on master. It writes the
 # decision between the factory-notes markers in the pull request body, and
-# adds needs-person for tier 1.
+# adds merge:person for tier 1.
+#
+# Two labels, two meanings. merge:person is this gate's: a person merges, and
+# the automation carries on (review follow-up still asks Copilot for its fix
+# rounds). needs-person stops the automation until a person acts: review.yml
+# adds it when the fix rounds run out, mark-ready when a Copilot pull request
+# changes .github/, this gate when a Copilot draft stalls, and anyone may add
+# it. The gate removes only its own: merge:person at tier 0, and its
+# stalled-draft needs-person once that pull request is tier 0.
 #
 # In auto mode, a tier 0 pull request is approved and merged by the factory App
 # once every check is green, our reviewer's (review.yml) verdict on the head
@@ -53,7 +61,7 @@ jobs:
     permissions:
       contents: read        # the policy file and each pull request's files
       pull-requests: write  # the factory notes in the body
-      issues: write         # the needs-person label
+      issues: write         # the merge:person and needs-person labels
       checks: read
       statuses: read
       actions: write        # start merge-gate-wake.yml when a hold starts
@@ -331,9 +339,14 @@ jobs:
               const newBody = marked.test(body) ? body.replace(marked, () => block) : `${body}\n\n${block}`;
               if (newBody !== body) await github.rest.pulls.update({ owner, repo, pull_number: pr.number, body: newBody });
 
-              const flagged = labels.includes('needs-person');
-              if (tier === 1 && !flagged) await github.rest.issues.addLabels({ owner, repo, issue_number: pr.number, labels: ['needs-person'] });
-              if (tier === 0 && flagged) await github.rest.issues.removeLabel({ owner, repo, issue_number: pr.number, name: 'needs-person' });
+              // merge:person says only who merges; it does not stop the fix rounds.
+              const flagged = labels.includes('merge:person');
+              if (tier === 1 && !flagged) await github.rest.issues.addLabels({ owner, repo, issue_number: pr.number, labels: ['merge:person'] });
+              if (tier === 0 && flagged) await github.rest.issues.removeLabel({ owner, repo, issue_number: pr.number, name: 'merge:person' });
+              // needs-person is a person's to remove, except the one this gate added to a
+              // stalled Copilot draft: a tier 0 pull request has moved on from that.
+              const stalled = p.comments.nodes.some(c => (c.body ?? '').includes(STALLED_DRAFT));
+              if (tier === 0 && stalled && labels.includes('needs-person')) await github.rest.issues.removeLabel({ owner, repo, issue_number: pr.number, name: 'needs-person' });
 
               core.info(`#${pr.number}: tier ${tier}${tier ? ' (' + reasons.join('; ') + ')' : ready ? ', ready' : ' (waiting: ' + waits.join('; ') + ')'}`);
             }

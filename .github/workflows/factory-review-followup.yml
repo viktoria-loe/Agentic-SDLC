@@ -12,7 +12,10 @@
 # - It asks only when: the branch is copilot/ and Copilot is still assigned
 #   (a person who took over gets nothing automatic), the verdict for the head
 #   commit is changes-needed, fix rounds are left, there is no hold or
-#   needs-person label, and the pull request is not a draft.
+#   needs-person label, and the pull request is not a draft. needs-person
+#   means "stop the automation, a person must act". The merge gate's tier 1
+#   label, merge:person, says only who merges, so it does not stop the rounds:
+#   a tier 1 pull request gets its fixes before a person reads it.
 # - It asks once per commit: the comment carries a hidden marker, and a second
 #   run for the same commit (a re-run) posts nothing.
 #

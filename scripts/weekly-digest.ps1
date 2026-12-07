@@ -301,7 +301,9 @@ query($q: String!) {
     }
 
     $waiting = @()
+    # needs-person: the automation stopped for a person; merge:person: a person merges it. Each pull request once.
     foreach ($p in (& $gh pr list --repo $FullName --state open --label needs-person --json number,title,url | ConvertFrom-Json)) { $waiting += [pscustomobject]@{ Number = $p.number; Title = $p.title; Url = $p.url; Why = "pull request labelled needs-person" } }
+    foreach ($p in (& $gh pr list --repo $FullName --state open --label merge:person --json number,title,url | ConvertFrom-Json)) { if ($p.number -notin $waiting.Number) { $waiting += [pscustomobject]@{ Number = $p.number; Title = $p.title; Url = $p.url; Why = "pull request a person merges" } } }
     foreach ($i in (& $gh issue list --repo $FullName --state open --label status:blocked --json number,title,url | ConvertFrom-Json)) { $waiting += [pscustomobject]@{ Number = $i.number; Title = $i.title; Url = $i.url; Why = "ticket blocked" } }
 
     $run = & $gh run list --repo $FullName --workflow setup-check.yml --limit 1 --json conclusion,createdAt,url 2>$null | ConvertFrom-Json
