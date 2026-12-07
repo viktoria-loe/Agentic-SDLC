@@ -113,6 +113,7 @@ jobs:
               ...list,
               '',
               'For each thread: fix it, or reply "won\'t fix" with the reason. Do not resolve threads; the reviewer resolves them once the fix checks out. Push your fixes to this branch.',
+              'A failing lint or format check is not a reason to stop: fix it and push.',
               '',
               marker,
             ].join('\n');

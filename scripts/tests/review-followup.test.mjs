@@ -80,6 +80,12 @@ await test('a changes-needed review gets a fix round that lists the open thread'
   if (!f.comments[0].body.includes('@copilot') || !f.comments[0].body.includes('`src/a.js:3`')) throw new Error(`comment: ${f.comments[0].body}`);
 });
 
+// ai-bids #63: Copilot stopped a fix round on one long line it never tried to fix.
+await test('the fix round says a failing lint or format check is not a reason to stop', async () => {
+  const f = await followup(pullRequest());
+  if (!f.comments[0]?.body.includes('A failing lint or format check is not a reason to stop: fix it and push.')) throw new Error(`comment: ${f.comments[0]?.body}`);
+});
+
 // viktoria-loe/ai-bids-agentic-sdlc#59: the merge gate labelled a tier 1 pull request
 // seconds after it was marked ready, the review then needed changes, and follow-up
 // skipped it for that label. Read the label from the gate itself, so the two files
