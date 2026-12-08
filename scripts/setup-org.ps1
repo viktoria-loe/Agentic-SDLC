@@ -39,14 +39,14 @@ With -WhatIf it reads everything and changes nothing.
 Its tests are in scripts/tests/setup-org.tests.ps1.
 
 .EXAMPLE
-./scripts/setup-org.ps1 -Org phoenix -Team factory-owners -WhatIf
+./scripts/setup-org.ps1 -Org example-org -Team factory-owners -WhatIf
 
 .EXAMPLE
-./scripts/setup-org.ps1 -Org phoenix -Team factory-owners -Repo first-product
+./scripts/setup-org.ps1 -Org example-org -Team factory-owners -Repo first-product
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
-    # The organisation, for example phoenix.
+    # The organisation, such as example-org.
     [Parameter(Mandatory)] [string]$Org,
     # The team that owns the factory files and is told when a hold starts.
     [string]$Team = "factory-owners",
@@ -63,7 +63,7 @@ param(
     # The App ID of the organisation's promote App, the only thing allowed to move the factory
     # repository's stable branch. Leave it out on the first run: stable is then only kept from deletion.
     [int]$PromoteAppId,
-    # A board to copy for each new project repository, as owner/number (for example phoenix/1). Each project gets
+    # A board to copy for each new project repository, as owner/number (such as example-org/1). Each project gets
     # its own board; without this, a person makes one by hand (SETUP.md).
     [string]$CopyProjectFrom,
     # Who approves: team (a code owner other than the author approves each pull request into owned paths) or
