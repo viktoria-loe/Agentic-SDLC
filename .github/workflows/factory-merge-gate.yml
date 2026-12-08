@@ -214,7 +214,10 @@ jobs:
                 query($owner: String!, $repo: String!, $n: Int!) {
                   repository(owner: $owner, name: $repo) { pullRequest(number: $n) {
                     closingIssuesReferences(first: 10) { nodes { number labels(first: 30) { nodes { name } } } }
-                    commits(last: 1) { nodes { commit { oid statusCheckRollup { state } checkSuites(first: 30) { nodes { createdAt } } } } }
+                    commits(last: 1) { nodes { commit { oid checkSuites(first: 30) { nodes { createdAt } }
+                      statusCheckRollup { state contexts(first: 100) { pageInfo { hasNextPage } nodes { __typename
+                        ... on CheckRun { databaseId name status conclusion checkSuite { workflowRun { workflow { name } } } }
+                        ... on StatusContext { context state } } } } } } }
                     timelineItems(itemTypes: [READY_FOR_REVIEW_EVENT], last: 1) { nodes { ... on ReadyForReviewEvent { createdAt } } }
                     reviews(last: 50) { nodes { author { login } body submittedAt commit { oid } } }
                     reviewThreads(first: 100) { nodes { isResolved } }
@@ -233,7 +236,27 @@ jobs:
               }
 
               const head = p.commits.nodes[0].commit;
-              const checks = head.statusCheckRollup?.state ?? 'NONE';
+
+              // GitHub's rollup counts every run on the commit, so a run that a later run of
+              // the same check replaced still turns it FAILURE: a push and a body edit seconds
+              // apart start pr-shape twice and cancel the first (ai-bids #64). Judge each check
+              // by its newest run instead. Only a FAILURE or ERROR rollup is looked at again, and
+              // a check whose newest run failed or was cancelled still fails.
+              function checkState(rollup) {
+                const state = rollup?.state ?? 'NONE';
+                const nodes = rollup?.contexts?.nodes ?? [];
+                if (!['FAILURE', 'ERROR'].includes(state) || !nodes.length || rollup.contexts.pageInfo?.hasNextPage) return state;
+                const newest = new Map();
+                for (const c of nodes) {
+                  const key = c.__typename === 'CheckRun' ? `run:${c.checkSuite?.workflowRun?.workflow?.name ?? ''}/${c.name}` : `status:${c.context}`;
+                  if (!newest.has(key) || (c.databaseId ?? 0) > (newest.get(key).databaseId ?? 0)) newest.set(key, c);
+                }
+                const each = [...newest.values()].map(c => c.__typename === 'CheckRun'
+                  ? (c.status !== 'COMPLETED' ? 'PENDING' : ['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(c.conclusion) ? 'SUCCESS' : 'FAILURE')
+                  : (c.state === 'SUCCESS' ? 'SUCCESS' : ['PENDING', 'EXPECTED'].includes(c.state) ? 'PENDING' : 'FAILURE'));
+                return each.includes('FAILURE') ? state : each.includes('PENDING') ? 'PENDING' : 'SUCCESS';
+              }
+              const checks = checkState(head.statusCheckRollup);
 
               // Our reviewer's latest verdict must be of the head commit and pass. A
               // verdict line counts only from the reviewer App (REVIEWER_APP_SLUG), an

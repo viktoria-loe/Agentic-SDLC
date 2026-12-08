@@ -49,7 +49,7 @@ function pullRequest(o = {}) {
     files: o.files ?? [{ filename: 'README.md', additions: 3, deletions: 1 }],
     data: {
       closingIssuesReferences: { nodes: (o.tickets ?? [{ number: 5, labels: ['risk:low'] }]).map(t => ({ number: t.number, labels: { nodes: t.labels.map(name => ({ name })) } })) },
-      commits: { nodes: [{ commit: { oid: HEAD, statusCheckRollup: { state: o.checks ?? 'SUCCESS' }, checkSuites: { nodes: [{ createdAt: o.pushedAt ?? ago(40) }] } } }] },
+      commits: { nodes: [{ commit: { oid: HEAD, statusCheckRollup: { state: o.checks ?? 'SUCCESS', contexts: { pageInfo: { hasNextPage: false }, nodes: o.contexts ?? [] } }, checkSuites: { nodes: [{ createdAt: o.pushedAt ?? ago(40) }] } } }] },
       timelineItems: { nodes: [{ createdAt: o.readyAt ?? ago(40) }] },
       reviews: { nodes: o.reviews ?? [{ author: { login: REVIEWER }, body: verdict('pass', HEAD, 1), submittedAt: ago(35), commit: { oid: HEAD } }] },
       reviewThreads: { nodes: o.threads ?? [] },
@@ -58,6 +58,9 @@ function pullRequest(o = {}) {
     release: o.release, tree: o.tree,
   };
 }
+// One check run on the head commit, as statusCheckRollup.contexts lists it; a higher id is a later run.
+const checkRun = (id, name, conclusion, workflow = 'PR shape') => ({ __typename: 'CheckRun', databaseId: id, name,
+  status: conclusion ? 'COMPLETED' : 'IN_PROGRESS', conclusion, checkSuite: { workflowRun: { workflow: { name: workflow } } } });
 const holdNotice = minutesAgo => ({ body: `@viktoria-loe: the factory will merge this.\n\n<!-- merge-gate:hold-notice sha=${HEAD} -->`, createdAt: ago(minutesAgo) });
 
 async function gate(cases, { policy = POLICY, factorySkills = { factory: 'viktoria-loe/Agentic-SDLC', stable: '', skills: {} } } = {}) {
@@ -227,6 +230,33 @@ await test('checks still running: it waits and wakes the gate in five minutes', 
   has(g.note(7), 'checks are PENDING', 'note');
   expect(g.wakes, [{ pr: 7, seconds: 300 }], 'wakes');
   expect(g.comments, [], 'no hold notice while checks run');
+});
+
+// ai-bids #64: a push and a body edit started pr-shape twice, the first run was cancelled,
+// and GitHub's rollup said FAILURE with every check green.
+await test('a cancelled run that a later run of the same check replaced does not count: it merges', async () => {
+  const g = await gate([pullRequest({ comments: [holdNotice(31)], checks: 'FAILURE', contexts: [
+    checkRun(1, 'pr-shape', 'CANCELLED'), checkRun(2, 'pr-shape', 'SUCCESS'), checkRun(3, 'test', 'SUCCESS', 'Test')] })]);
+  expect(g.merge, [{ number: 7, sha: HEAD, tickets: [5] }], 'merge');
+});
+
+await test('a check whose newest run was cancelled or failed still keeps it waiting, whatever ran before', async () => {
+  for (const contexts of [
+    [checkRun(1, 'pr-shape', 'CANCELLED'), checkRun(3, 'test', 'SUCCESS', 'Test')],
+    [checkRun(1, 'pr-shape', 'SUCCESS'), checkRun(2, 'pr-shape', 'FAILURE')],
+    [checkRun(1, 'test', 'CANCELLED', 'Test'), checkRun(2, 'test', 'SUCCESS', 'Other')],
+    [checkRun(1, 'pr-shape', 'SUCCESS'), { __typename: 'StatusContext', context: 'ci/legacy', state: 'ERROR' }],
+  ]) {
+    const g = await gate([pullRequest({ comments: [holdNotice(31)], checks: 'FAILURE', contexts })]);
+    expect(g.merge, [], `merged with ${JSON.stringify(contexts.map(c => c.name ?? c.context))}`);
+    has(g.note(7), 'checks are FAILURE', 'note');
+  }
+});
+
+await test('a cancelled run replaced by one still running: it waits on PENDING checks', async () => {
+  const g = await gate([pullRequest({ checks: 'FAILURE', contexts: [checkRun(1, 'pr-shape', 'CANCELLED'), checkRun(2, 'pr-shape', null)] })]);
+  expect(g.merge, [], 'merged');
+  has(g.note(7), 'checks are PENDING', 'note');
 });
 
 // --- Modes and drafts -----------------------------------------------------------------
