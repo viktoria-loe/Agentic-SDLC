@@ -18,6 +18,7 @@ Say what you are working on (the feature issue and its title, phase `write-ticke
 3. Write each ticket with the "Agent task" sections:
    - **Problem**: what is wrong or missing, and for whom.
    - **Acceptance criteria**: one line each, every one checkable by a test, a check or a short manual step.
+   - **Result to show**: what a person should see on the pull request besides passing tests (console output, sample files, screenshots for a change people see), made from synthetic or fixture data only. "None" only where there is nothing to run.
    - **Tests expected**, **Files in scope**, and **Feature**: the feature issue's number.
    - **Notes**: what blocks it (other tickets by number), and anything the builder needs.
    - **Suggested risk tier**, **Suggested route** and **Suggested track**, each with a one-line reason, drawn from the grilling.

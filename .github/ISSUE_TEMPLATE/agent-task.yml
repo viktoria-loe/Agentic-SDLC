@@ -25,6 +25,15 @@ body:
         - [ ] ...
     validations:
       required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Result to show
+      description: What a person should see on the pull request besides passing tests, made by running the change. Console output, sample files, or screenshots for a change people see. Made from synthetic or fixture data only, never real data. Write "None" only where there is nothing to run, such as a docs change.
+      placeholder: |
+        For example: the report the command writes for the sample fixture, with its console output.
+    validations:
+      required: true
   - type: dropdown
     id: tests
     attributes:
