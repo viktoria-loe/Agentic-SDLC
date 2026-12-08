@@ -22,7 +22,8 @@ It checks:
   - the skills: at the release the factory's stable points to, and each loads;
   - the factory repository itself: master and stable protected, Promote to
     stable registered, its plugin listed;
-  - the project's board (a GitHub Project) is linked.
+  - the project's board (a GitHub Project) is linked, and its Needs a person
+    view shows every label a person acts on.
 
 The factory repository is read from this repository's merge-gate.yml caller (in
 the factory repository itself, the callers use its own workflows), and the
@@ -152,6 +153,18 @@ function Get-ProjectStatus([string[]]$Titles, [bool]$InWorkflow) {
     if (@($Titles | Where-Object { $_ }).Count) { return "PASS" }
     if ($InWorkflow) { return "SKIP" }
     return "FAIL"
+}
+
+function Get-MissingViewLabels([string]$Filter) {
+    # The labels the board's Needs a person view must show (SETUP.md, the first board). A board is a copy of
+    # another, so a label left out of one view spreads to every board copied from it: ai-bids' view left out
+    # merge:person until 8 December, so pull requests waiting for a person's merge never showed there.
+    $wanted = "status:triage", "status:needs-grilling", "status:blocked", "needs-person", "merge:person"
+    # A filter names labels as label:a,b or label:"a","b"; read the names, quoted or not.
+    $shown = foreach ($m in [regex]::Matches($Filter, '(?<![\S])label:((?:"[^"]*"|[^\s,"]+)(?:,(?:"[^"]*"|[^\s,"]+))*)')) {
+        $m.Groups[1].Value -split ',' | ForEach-Object { $_.Trim('"') }
+    }
+    return @($wanted | Where-Object { $_ -notin @($shown) })
 }
 
 function Get-StatusForError([string]$Message) {
@@ -345,6 +358,23 @@ Invoke-Check "Project" {
         "PASS" { Add-Result "PASS" "Project" "linked: $($projects -join ', ')" }
         "SKIP" { Add-Result "SKIP" "Project" "a workflow's own token sees no Projects; run the check signed in as a person to see it" }
         default { Add-Result "FAIL" "Project" "no Project is linked (SETUP.md: the project's board)" }
+    }
+}
+
+Invoke-Check "Board view" {
+    # Only a person's sign-in sees Projects, so the weekly workflow skips this. The factory reads labels, not
+    # the board, so a wrong view is a warning: people miss work, but nothing breaks.
+    $owner, $name = $Repo.Split("/")
+    $json = & $gh api graphql -f query="query{repository(owner:`"$owner`",name:`"$name`"){projectsV2(first:5){nodes{title views(first:30){nodes{name filter}}}}}}" 2>$null
+    if ($LASTEXITCODE -ne 0) { Add-Result "WARN" "Board view" "could not read the board's views (gh needs the project scope: gh auth refresh -s project)"; return }
+    $boards = @(($json | ConvertFrom-Json).data.repository.projectsV2.nodes)
+    if (-not $boards) { Add-Result "SKIP" "Board view" "no board seen (see Project)"; return }
+    foreach ($board in $boards) {
+        $view = @($board.views.nodes | Where-Object name -EQ "Needs a person")[0]
+        if (-not $view) { Add-Result "WARN" "Board view" "$($board.title) has no Needs a person view (SETUP.md: the first board)"; continue }
+        $missing = Get-MissingViewLabels $view.filter
+        if ($missing) { Add-Result "WARN" "Board view" "$($board.title)'s Needs a person view leaves out $($missing -join ', '), so that work never shows there. Add them to the view's filter in the web page (SETUP.md: the first board)." }
+        else { Add-Result "PASS" "Board view" "$($board.title)'s Needs a person view shows every label a person acts on" }
     }
 }
 
