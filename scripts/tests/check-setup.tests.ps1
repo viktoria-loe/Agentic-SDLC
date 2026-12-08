@@ -127,3 +127,14 @@ Assert-Equal (Get-ProjectStatus @("Factory") $true) "PASS" "a linked Project"
 Assert-Equal (Get-ProjectStatus @() $false) "FAIL" "no Project, seen by a person"
 Assert-Equal (Get-ProjectStatus @() $true) "SKIP" "no Project seen by a workflow token, which cannot see Projects"
 Write-Host "PASS a workflow token that sees no Project skips the check instead of failing it"
+
+# --- The board's Needs a person view (ai-bids' copy left out merge:person until 8 December) ---
+
+$full = 'is:open label:"status:triage","status:needs-grilling","status:blocked","needs-person","merge:person"'
+$aiBidsBefore = 'is:open label:"status:triage","status:needs-grilling","status:blocked","needs-person"'
+Assert-Equal (Get-MissingViewLabels $full) @() "a view with every label"
+Assert-Equal (Get-MissingViewLabels $aiBidsBefore) @("merge:person") "ai-bids' view before 8 December"
+Assert-Equal (Get-MissingViewLabels 'is:open label:status:triage,needs-person') @("status:needs-grilling", "status:blocked", "merge:person") "unquoted labels count; the others are missing"
+Assert-Equal (Get-MissingViewLabels 'is:open label:"needs-person-later"') @("status:triage", "status:needs-grilling", "status:blocked", "needs-person", "merge:person") "a longer label does not stand in for needs-person"
+Assert-Equal (Get-MissingViewLabels "") @("status:triage", "status:needs-grilling", "status:blocked", "needs-person", "merge:person") "an empty filter misses every label"
+Write-Host "PASS the Needs a person view: every label it must show, and which are missing"
