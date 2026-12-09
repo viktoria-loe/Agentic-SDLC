@@ -32,9 +32,9 @@ foreach ($path in (Join-Path $root "scripts/setup-common.ps1"), $scriptPath) {
 foreach ($f in $functions) { . ([scriptblock]::Create($f.Extent.Text)) }
 Write-Host "PASS parses, $($functions.Count) functions"
 
-# The script's settings, as its param block and top lines would set them for -Org phoenix.
+# The script's settings, as its param block and top lines would set them for -Org example-org.
 $gh = (Get-Command gh -ErrorAction SilentlyContinue)?.Source ?? "C:\Program Files\GitHub CLI\gh.exe"
-$Org = "phoenix"; $Team = "factory-owners"; $FactoryRepo = "factory"; $TemplateRepo = "factory-template"
+$Org = "example-org"; $Team = "factory-owners"; $FactoryRepo = "factory"; $TemplateRepo = "factory-template"
 $SourceFactory = "viktoria-loe/Agentic-SDLC"; $SourceOwner = "viktoria-loe"
 $PropertyName = "factory"; $RulesetName = "factory default branch"; $GitHubActionsAppId = 15368
 $Secrets = "FACTORY_APP_PRIVATE_KEY", "REVIEWER_APP_PRIVATE_KEY", "COPILOT_ASSIGN_TOKEN", "COPILOT_REVIEW_TOKEN"
@@ -128,10 +128,10 @@ Write-Host "PASS each of the $($reusable.Count) factory workflows is reusable on
 
 # --- 2b. The board to copy ----------------------------------------------------
 
-$p = Get-ProjectSource "phoenix/7"
-if ($p.Owner -ne "phoenix" -or $p.Number -ne 7) { throw "FAIL board source: $($p | ConvertTo-Json -Compress)" }
+$p = Get-ProjectSource "example-org/7"
+if ($p.Owner -ne "example-org" -or $p.Number -ne 7) { throw "FAIL board source: $($p | ConvertTo-Json -Compress)" }
 if (Get-ProjectSource "") { throw "FAIL an empty board source gave one" }
-if (Get-ProjectSource "phoenix/projects/7") { throw "FAIL a URL is not owner/number" }
+if (Get-ProjectSource "example-org/projects/7") { throw "FAIL a URL is not owner/number" }
 Write-Host "PASS the board to copy is read as owner/number"
 
 # --- 3. The template's files, from a copy of this repository ------------------
@@ -142,7 +142,7 @@ New-Item -ItemType Directory -Path $copy, $template | Out-Null
 try {
     Get-ChildItem -Force $root | Where-Object Name -NE ".git" | Copy-Item -Recurse -Destination $copy
 
-    $warnings = New-TemplateFiles $copy $template "phoenix/factory" 3>&1 | Where-Object { $_ -is [System.Management.Automation.WarningRecord] }
+    $warnings = New-TemplateFiles $copy $template "example-org/factory" 3>&1 | Where-Object { $_ -is [System.Management.Automation.WarningRecord] }
     if ($warnings) { throw "FAIL the template still names the reference's owner: $warnings" }
     $files = @(Get-ChildItem -Recurse -File -Force $template | ForEach-Object { [IO.Path]::GetRelativePath($template, $_.FullName) -replace '\\', '/' })
 
@@ -158,19 +158,19 @@ try {
     foreach ($file in $callers) {
         $text = Get-Content -Raw (Join-Path $template $file)
         if ($text -match 'uses: \./') { throw "FAIL $file still calls a local workflow" }
-        if ($text -notmatch 'uses: phoenix/factory/\.github/workflows/factory-[\w-]+\.yml@stable') { throw "FAIL $file does not call the factory repository at stable" }
+        if ($text -notmatch 'uses: example-org/factory/\.github/workflows/factory-[\w-]+\.yml@stable') { throw "FAIL $file does not call the factory repository at stable" }
     }
-    Write-Host "PASS each of the $($callers.Count) callers calls phoenix/factory's workflow at stable"
+    Write-Host "PASS each of the $($callers.Count) callers calls example-org/factory's workflow at stable"
 
     $owners = Get-Content -Raw (Join-Path $template ".github/CODEOWNERS")
     $policy = Get-Content -Raw (Join-Path $template ".github/merge-policy.yml")
-    if (-not $owners.Contains("@phoenix/factory-owners") -or $owners.Contains("viktoria-loe")) { throw "FAIL CODEOWNERS: $owners" }
-    if (-not $policy.Contains("  - phoenix/factory-owners") -or $policy.Contains("viktoria-loe")) { throw "FAIL hold_notify: $policy" }
+    if (-not $owners.Contains("@example-org/factory-owners") -or $owners.Contains("viktoria-loe")) { throw "FAIL CODEOWNERS: $owners" }
+    if (-not $policy.Contains("  - example-org/factory-owners") -or $policy.Contains("viktoria-loe")) { throw "FAIL hold_notify: $policy" }
     $readme = Get-Content -Raw (Join-Path $template "docs/factory/README.md")
     foreach ($name in "SETUP.md", "github-quirks.md") {
-        if (-not $readme.Contains("(https://github.com/phoenix/factory/blob/master/docs/factory/$name)") -or $readme.Contains("]($name)")) { throw "FAIL README link to $name" }
+        if (-not $readme.Contains("(https://github.com/example-org/factory/blob/master/docs/factory/$name)") -or $readme.Contains("]($name)")) { throw "FAIL README link to $name" }
     }
-    Write-Host "PASS the team is in CODEOWNERS and hold_notify, and the factory README links phoenix/factory's guide and register"
+    Write-Host "PASS the team is in CODEOWNERS and hold_notify, and the factory README links example-org/factory's guide and register"
 
     $People = "solo"
     $dir = Join-Path ([IO.Path]::GetTempPath()) "setup-org-people-$(Get-Random)"
@@ -226,7 +226,7 @@ function Invoke-GhApi { param([string]$Path, [string]$Method = "GET", $Body, [sw
     } }
 try { Test-PersonSteps; throw "FAIL no error" } catch {
     $m = $_.Exception.Message
-    if ($m -notmatch "team phoenix/factory-owners" -or $m -notmatch "FACTORY_APP_PRIVATE_KEY" -or $m -match "secret COPILOT_ASSIGN_TOKEN" -or $m -notmatch "REVIEWER_APP_SLUG") { throw "FAIL wrong message: $m" }
+    if ($m -notmatch "team example-org/factory-owners" -or $m -notmatch "FACTORY_APP_PRIVATE_KEY" -or $m -match "secret COPILOT_ASSIGN_TOKEN" -or $m -notmatch "REVIEWER_APP_SLUG") { throw "FAIL wrong message: $m" }
     Write-Host "PASS person-steps check stops and lists what is missing"
 }
 function Invoke-GhApi { param([string]$Path, [string]$Method = "GET", $Body, [switch]$AllowNotFound)
@@ -267,7 +267,7 @@ function Invoke-Git([string[]]$GitArgs) { $script:gitCalls += , $GitArgs; if ($G
 function Start-Sleep { }
 
 Reset-Mocks $false @("review.yml", "merge-gate.yml")
-Register-Workflows "phoenix/first-product" | Out-Null
+Register-Workflows "example-org/first-product" | Out-Null
 $touched = @($gitCalls.Where({ $_ -contains "add" })[0] | Where-Object { $_ -like ".github/workflows/*" })
 if (($touched -join ",") -ne ".github/workflows/dispatcher.yml,.github/workflows/skills-sync.yml") { throw "FAIL added $touched" }
 foreach ($f in $script:files) {
@@ -277,27 +277,27 @@ foreach ($f in $script:files) {
 }
 if (-not $gitCalls.Where({ $_ -contains "commit" })) { throw "FAIL no commit" }
 $push = $gitCalls.Where({ $_ -contains "push" })[0]
-if ($push[-1] -ne "master:master" -or $push[-2] -ne "https://github.com/phoenix/first-product.git") { throw "FAIL push $push" }
+if ($push[-1] -ne "master:master" -or $push[-2] -ne "https://github.com/example-org/first-product.git") { throw "FAIL push $push" }
 Remove-Item -Recurse -Force $work
 Write-Host "PASS two unregistered: blank line added to those two only, one commit pushed to master"
 
 Reset-Mocks $false $script:files
-Register-Workflows "phoenix/first-product" | Out-Null
+Register-Workflows "example-org/first-product" | Out-Null
 if ($work -or $gitCalls.Count) { throw "FAIL acted when all were registered" }
 Write-Host "PASS all registered: nothing done"
 
 Reset-Mocks $true @("review.yml")
-$warnings = Register-Workflows "phoenix/first-product" 3>&1 | Where-Object { $_ -is [System.Management.Automation.WarningRecord] }
+$warnings = Register-Workflows "example-org/first-product" 3>&1 | Where-Object { $_ -is [System.Management.Automation.WarningRecord] }
 if ($gitCalls.Count -or -not ($warnings -match "pull request")) { throw "FAIL with the ruleset in force it pushed, or did not warn" }
 Write-Host "PASS ruleset already applies: warns to use a pull request, pushes nothing"
 
 Reset-Mocks $false @() $false
-Register-Workflows "phoenix/first-product" | Out-Null
+Register-Workflows "example-org/first-product" | Out-Null
 if ($work -or $gitCalls.Count -or -not ($asked -match "4 unregistered")) { throw "FAIL -WhatIf acted, or did not report: $asked" }
 Write-Host "PASS -WhatIf: reports 4 unregistered, changes nothing"
 
 Reset-Mocks $false @("review.yml")
-Register-Workflows "phoenix/factory" "main" | Out-Null
+Register-Workflows "example-org/factory" "main" | Out-Null
 $push = $gitCalls.Where({ $_ -contains "push" })[0]
 if ($push[-1] -ne "main:main") { throw "FAIL a registration on main pushed $($push[-1])" }
 Remove-Item -Recurse -Force $work
